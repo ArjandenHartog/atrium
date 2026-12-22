@@ -59,7 +59,7 @@ func (mx *localMX) project(ctx context.Context, sender *intent, roomID id.RoomID
 			if nc == nil {
 				nc = mc
 			}
-			_, err = mx.m.store.EditMessage(ctx, MessageIDFromEvent(mc.RelatesTo.EventID), capText(nc.Body), safeHTML(nc), ts)
+			err = mx.applyEdit(ctx, MessageIDFromEvent(mc.RelatesTo.EventID), evtType, nc, ts)
 			if err == store.ErrNotFound {
 				err = nil
 			}
@@ -82,6 +82,9 @@ func (mx *localMX) project(ctx context.Context, sender *intent, roomID id.RoomID
 			switch mc.MsgType {
 			case event.MsgNotice:
 				n.Kind = "notice"
+				if clear := noticeText(n.Text); clear != n.Text {
+					n.Text, n.HTML = clear, ""
+				}
 				if isViewOnceNotice(mc.Body) {
 					n.Kind, n.Text, n.HTML = model.KindViewOnce, model.ViewOnceText, ""
 				}

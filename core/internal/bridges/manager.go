@@ -223,6 +223,7 @@ func (m *Manager) startNetwork(ctx context.Context, dir string, c Connector) err
 		return err
 	}
 	m.log.Info().Str("network", c.Network).Msg("Network started")
+	go m.restoreMedia(ctx, nb)
 	return nil
 }
 
