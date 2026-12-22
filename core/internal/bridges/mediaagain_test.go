@@ -124,9 +124,15 @@ func TestRestoreMedia(t *testing.T) {
 		client.notice(id, "for now "+id)
 		msg := onlyMessage(t, st, id, func(m *model.Message) bool { return m.Text == "for now "+id })
 		meta := fmt.Sprintf(`{"error":"media_not_found","media_meta":{"type":"m.room.message","content":%s,"whatsapp_media":{"sha256":%q}}}`, content, sum)
-		if _, err := nb.db.Exec(ctx, `UPDATE message SET metadata = $1 WHERE mxid = $2`, meta, string(EventIDFromMessage(msg.ID))); err != nil {
-			t.Fatal(err)
-		}
+		// The bridge writes its own row just after Atrium has the message.
+		eventually(t, "the row of "+id, func() (int64, bool) {
+			res, err := nb.db.Exec(ctx, `UPDATE message SET metadata = $1 WHERE mxid = $2`, meta, string(EventIDFromMessage(msg.ID)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			n, _ := res.RowsAffected()
+			return n, n == 1
+		})
 		if _, err := st.EditMessage(ctx, msg.ID, oldPhoto, "", 5); err != nil {
 			t.Fatal(err)
 		}
