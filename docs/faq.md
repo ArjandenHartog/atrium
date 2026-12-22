@@ -87,6 +87,10 @@ Yes, over MCP or from the command line, once you turn on **Let AI agents use Atr
 
 No. See the [roadmap](../ROADMAP.md).
 
+## Can I use it in a browser?
+
+Yes, with an Atrium account and your computer on. See [web.md](web.md).
+
 ## How do I run the core without the app?
 
 Build it with `make core`, then run `core/bin/atriumd --data-dir <folder>`. Add `--demo` for sample data that connects to nothing.

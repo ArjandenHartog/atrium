@@ -141,7 +141,9 @@ func New(o Options) (*Server, error) {
 type handlerFunc func(w http.ResponseWriter, r *http.Request) (any, error)
 
 // Handler returns the full HTTP handler including authentication.
-func (s *Server) Handler() http.Handler {
+func (s *Server) Handler() http.Handler { return s.guard(s.routes()) }
+
+func (s *Server) routes() *http.ServeMux {
 	mux := http.NewServeMux()
 	route := func(pattern string, fn handlerFunc) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) { s.respond(w, r, fn) })
@@ -241,7 +243,7 @@ func (s *Server) Handler() http.Handler {
 	s.importRoutes(route)
 	mux.HandleFunc("GET /v1/media/{id}", s.serveMedia)
 	mux.HandleFunc("GET /v1/stream", s.stream)
-	return s.guard(mux)
+	return mux
 }
 
 // guard enforces the three access rules: loopback Host (against DNS
