@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- Copy image and Save image, in the menu of a photo or sticker. The full-window viewer can copy a photo too.
 - Esc closes the open chat, also from the message field. What you typed stays as a draft.
 - What's new: every beta and release lists what changed in it, on GitHub and in Settings, About. The app has the list with it, so it works offline.
 - Status updates have their own page, with a full-window viewer, instead of a chat in the inbox. Looking at one tells nobody.
@@ -15,6 +16,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Lines beside a chat that jump to where the conversation picked up again, with a preview of what was said.
 - When a message was read and by whom, the time between sending and editing, and how far your last message got in the inbox.
 - An Infaris look in Settings, Appearance: warm graphite or paper, one red and straight corners.
+- A Zinc look in Settings, Appearance, in the manner of T3 Code: black or near-white, neutral greys, one blue, a two-line message field and your own messages in grey.
 - Network logos can be quiet: one colour, without a coloured tile. They are in their own colours unless you pick Quiet in Settings, Appearance, Logo colours.
 - Desktop app (Electron, React) and local core `atriumd` (Go, SQLite) with built-in connectors for WhatsApp, Telegram, Instagram, Messenger, Slack, LinkedIn, Google Messages, X and Bluesky. Not yet tested with real accounts on every network.
 - Unified inbox, merged contacts, search, labels, snooze, reminders, scheduled send, polls, location and chat export.
@@ -32,7 +34,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Send to T3 Code, when it is on your computer: puts messages, with your question and their files, in the message box of the thread you had open last, another one or a new one. The middle mouse button on a message, or the button next to it, does it at once for the thread you had open last. Nothing is sent until you do that there.
 - Dutch. The interface follows the language of your computer, or pick one under Settings, System. Times you type for a reminder work in Dutch too ("vrijdag 9 uur"). Account and sync is still in English.
 - WhatsApp files over 25 MB wait until you click Download, also after a restart, and Atrium asks your phone for them when they left the servers. Smaller ones still come in by themselves, now after the message instead of before it.
-- Instagram stories on the Status page, next to the WhatsApp updates. Atrium asks for them now and then and when you open the page, does not tell anyone that you looked, and removes them after a day.
+- Instagram stories on the Status page, next to the WhatsApp updates. Atrium asks for them now and then and when you open the page, does not tell anyone that you looked, and removes them after a day. While it looks, the page shows where they will appear.
 - Encrypted backups and restore (Settings, System): one file, one password, nothing leaves your computer.
 - "Get older messages" at the top of a chat asks the network for messages from before the first import.
 - A view-once message is a small card ("Open it on your phone") instead of a long grey line. Its content is not kept.
@@ -53,6 +55,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- "Copy text" and the other copy buttons work again in the desktop app. They always said "Could not copy".
 - Slack: signing in on the website comes first now, and a captcha that expired or failed in the sign-in window makes room for a new one instead of staying stuck.
 - With two accounts on one network in the same group, a message from the one no longer shows up as your own in the chat of the other. It counts as unread and sends a notification again, and the member list shows the other account as a member.
 - The sync server answers health checks on its bare address too, so an uptime monitor no longer reports a working server as down.
