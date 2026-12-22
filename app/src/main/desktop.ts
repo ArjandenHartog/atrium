@@ -23,6 +23,7 @@ export interface DesktopHooks {
   /** The core needs the proxy as environment variables, and a restart to see them. */
   setCoreEnv(env: Record<string, string>): void
   restartCore(): void
+  setAutoUpdate(on: boolean): void
 }
 
 const isLinux = process.platform === 'linux'
@@ -101,6 +102,7 @@ export class DesktopSettingsStore {
     this.hooks.setCoreEnv(proxyEnv(proxy))
     await setActiveProxy(proxy).catch(() => undefined)
     this.hooks.setTray(this.settings.tray)
+    this.hooks.setAutoUpdate(this.settings.autoUpdate)
     try {
       this.applyHotkey(this.settings.globalHotkey)
     } catch {
@@ -142,6 +144,7 @@ export class DesktopSettingsStore {
       openAtLogin: settings.openAtLogin,
       globalHotkey: settings.globalHotkey,
       proxy: secret ? '' : settings.proxy,
+      autoUpdate: settings.autoUpdate,
       proxyEnc: secret ? await encryptText(settings.proxy) : '',
     })
   }
@@ -156,6 +159,7 @@ export class DesktopSettingsStore {
     const proxyUnchanged = patch.proxy !== undefined && patch.proxy === redactProxy(current.proxy)
     if (patch.tray !== undefined) next.tray = patch.tray
     if (patch.openAtLogin !== undefined) next.openAtLogin = patch.openAtLogin
+    if (patch.autoUpdate !== undefined) next.autoUpdate = patch.autoUpdate
     if (patch.globalHotkey !== undefined) next.globalHotkey = patch.globalHotkey
     if (patch.proxy !== undefined && !proxyUnchanged) {
       if (patch.proxy) {
@@ -191,6 +195,7 @@ export class DesktopSettingsStore {
 
     this.settings = next
     if (next.tray !== current.tray) this.hooks.setTray(next.tray)
+    if (next.autoUpdate !== current.autoUpdate) this.hooks.setAutoUpdate(next.autoUpdate)
     if (next.proxy !== current.proxy) {
       this.hooks.setCoreEnv(proxyEnv(next.proxy))
       this.hooks.restartCore()
