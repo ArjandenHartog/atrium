@@ -35,6 +35,7 @@ var (
 		"messenger/" + messenger.FlowIDMessengerCookies: {"Sign in with Messenger", "For accounts without a Facebook profile."},
 		"linkedin/" + linkedin.FlowIDCookies:            inBrowser,
 		"linkedin/" + linkedin.FlowIDPassword:           inAtrium,
+		"signal/qr":                                     {"Scan a QR code", "Links this computer to the Signal app on your phone, like Signal Desktop."},
 		"slack/" + slack.LoginFlowIDEmail:               {"Use your email address", "Slack sends you a code. You then pick a workspace."},
 		"slack/" + slack.LoginFlowIDAuthToken:           {"Sign in on the website", "For workspaces with their own sign-in page, such as Google or Okta."},
 		"twitter/" + twitter.LoginFlowIDCookies:         inBrowser,
@@ -69,6 +70,8 @@ func describeStep(network string, s *bridgev2.LoginStep) string {
 		switch network {
 		case "whatsapp":
 			return "On your phone, open WhatsApp, go to Settings, then Linked devices, and tap Link a device."
+		case "signal":
+			return "On your phone, open Signal, go to Settings, then Linked devices, and tap Link a new device."
 		case "telegram":
 			return "On your phone, open Telegram, go to Settings, then Devices, and tap Link desktop device."
 		case "discord":

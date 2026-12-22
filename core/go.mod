@@ -10,6 +10,7 @@ require (
 	go.mau.fi/mautrix-gmessages v0.2612.1-0.20261221174326-411742a71d5b
 	go.mau.fi/mautrix-linkedin v0.2611.1-0.20261217115317-af8c95113aed
 	go.mau.fi/mautrix-meta v0.2612.1-0.20261221142817-ab7fa74e0a34
+	go.mau.fi/mautrix-signal v0.2612.1-0.20261221160508-1787a9fd7377
 	go.mau.fi/mautrix-slack v0.2612.1-0.20261221153007-c779d182baff
 	go.mau.fi/mautrix-telegram v0.2612.1-0.20261221105839-70f7fa6e5a3c
 	go.mau.fi/mautrix-twitter v0.2612.1-0.20261221110358-571f8ace0c3c
@@ -49,6 +50,7 @@ require (
 	github.com/earthboundkid/versioninfo/v2 v2.24.1 // indirect
 	github.com/ebitengine/purego v0.10.1 // indirect
 	github.com/elliotchance/orderedmap/v3 v3.1.0 // indirect
+	github.com/emersion/go-vcard v0.0.0-20241024213814-c9703dde27ff // indirect
 	github.com/felixge/httpsnoop v1.0.4 // indirect
 	github.com/fxamacker/cbor/v2 v2.10.0 // indirect
 	github.com/gabriel-vasile/mimetype v1.4.16 // indirect
@@ -97,6 +99,7 @@ require (
 	github.com/lib/pq v1.12.3 // indirect
 	github.com/mattn/go-colorable v0.1.15 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
+	github.com/mattn/go-pointer v0.0.1 // indirect
 	github.com/matttproud/golang_protobuf_extensions/v2 v2.0.0 // indirect
 	github.com/minio/sha256-simd v1.0.1 // indirect
 	github.com/mr-tron/base58 v1.2.0 // indirect
@@ -155,6 +158,8 @@ require (
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/time v0.3.0 // indirect
 	golang.org/x/xerrors v0.0.0-20231012003039-104605ab7028 // indirect
+	google.golang.org/genproto/googleapis/rpc v0.0.0-20260921155816-b14227669459 // indirect
+	google.golang.org/grpc v1.86.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 	gopkg.in/natefinch/lumberjack.v2 v2.2.1 // indirect
 	lukechampine.com/blake3 v1.2.1 // indirect
