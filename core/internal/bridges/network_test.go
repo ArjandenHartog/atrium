@@ -2,10 +2,12 @@ package bridges
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -198,5 +200,22 @@ func TestSlept(t *testing.T) {
 		if got := slept(start, start.Add(gap)); got != want {
 			t.Errorf("%v: got %v", gap, got)
 		}
+	}
+}
+
+func TestSnapshotHoldsTheSession(t *testing.T) {
+	m, _, _, _ := startFake(t)
+	dir := t.TempDir()
+	if err := m.Snapshot(context.Background(), dir); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(filepath.Join(dir, "bridges", "signal.db"))+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var id string
+	if err = db.QueryRow("SELECT id FROM user_login").Scan(&id); err != nil || id != string(fakeLogin) {
+		t.Errorf("the copy has login %q (%v)", id, err)
 	}
 }

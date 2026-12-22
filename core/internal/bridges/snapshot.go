@@ -17,14 +17,12 @@ func (m *Manager) Snapshot(ctx context.Context, dir string) error {
 	if err := os.MkdirAll(to, 0o700); err != nil {
 		return err
 	}
-	m.mu.RLock()
-	nets := make([]*netBridge, 0, len(m.nets))
-	for _, nb := range m.nets {
-		nets = append(nets, nb)
-	}
-	m.mu.RUnlock()
-	for _, nb := range nets {
-		if err := backup.CopyDB(ctx, nb.db.RawDB, filepath.Join(to, nb.network+".db")); err != nil {
+	for _, c := range registry {
+		nb, err := m.net(c.Network)
+		if err != nil {
+			continue // this network did not start, so there is nothing to copy
+		}
+		if err = backup.CopyDB(ctx, nb.db.RawDB, filepath.Join(to, nb.network+".db")); err != nil {
 			return err
 		}
 	}
