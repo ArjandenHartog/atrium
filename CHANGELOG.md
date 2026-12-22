@@ -24,7 +24,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - CI, release, CodeQL and Scorecard workflows, issue forms and a pull request template.
 - Discord: sign in with a QR code, the website, or email and password. Direct messages come in by themselves; you choose which servers do, and their channels start under Low priority.
 - Signal, in a build you make yourself with `core/scripts/build-signal.ps1` ([docs/signal.md](docs/signal.md)). The normal build stays pure Go and lists it as planned.
-- Send to T3 Code, when it is on your computer: puts messages, with your question and their files, in the message box of the thread you had open last, another one or a new one. Nothing is sent until you do that there.
+- Send to T3 Code, when it is on your computer: puts messages, with your question and their files, in the message box of the thread you had open last, another one or a new one. The middle mouse button on a message, or the button next to it, does it at once for the thread you had open last. Nothing is sent until you do that there.
 - Dutch. The interface follows the language of your computer, or pick one under Settings, System. Times you type for a reminder work in Dutch too ("vrijdag 9 uur"). Account and sync is still in English.
 - Instagram stories on the Status page, next to the WhatsApp updates. Atrium asks for them now and then and when you open the page, does not tell anyone that you looked, and removes them after a day.
 - Encrypted backups and restore (Settings, System): one file, one password, nothing leaves your computer.
@@ -45,6 +45,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- WhatsApp: older photos, videos, stickers and files that your phone sends again now show up. Atrium stored them but left an empty line in the chat. What an earlier version left out is put back by itself.
+- When a network cannot deliver something, the chat says so in plain words, in Dutch too, and not in the connector's own terms.
 - On a Mac, Atrium no longer keeps loading after an update while macOS waits for access to the keychain.
 - An avatar without a photo no longer shows a broken character when the name has an emoji; a name of only emoji shows that emoji, and a phone number shows a person.
 - Atrium stays in front after you signed in on a website, instead of going behind other windows just when the account is connected.

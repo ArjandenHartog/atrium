@@ -19,6 +19,8 @@ const SHOWN = 12
 const KEEP_FILES_MS = 7 * 24 * 60 * 60_000
 
 async function program(): Promise<string | null> {
+  // For tests: a program that takes the place of T3 Code. Never in an installed Atrium.
+  if (!app.isPackaged && process.env.ATRIUM_T3CODE) return process.env.ATRIUM_T3CODE
   try {
     if (process.platform === 'linux') return app.getApplicationNameForProtocol(LINK) || null
     return (await app.getApplicationInfoForProtocol(LINK)).path || null
