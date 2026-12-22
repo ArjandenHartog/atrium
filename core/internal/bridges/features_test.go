@@ -307,3 +307,59 @@ func TestSendFile(t *testing.T) {
 	}
 	eventually(t, "the file", func() (bool, bool) { return true, client.done("m.file Read this") })
 }
+
+func TestViewOnceBecomesACard(t *testing.T) {
+	_, st, client, _ := startFake(t)
+	chat := openChat(t, st, client, "bob")
+	client.receiveContent("bob", "bob", "once-1", &bridgev2.ConvertedMessagePart{Type: event.EventMessage, Content: &event.MessageEventContent{
+		MsgType: event.MsgNotice, Body: "You received a view once message. For added privacy, you can only open it on the WhatsApp app.",
+	}})
+	msg := lastMessage(t, st, chat.ID, model.KindViewOnce)
+	if msg.Text != model.ViewOnceText || msg.Sender.IsMe || len(msg.Attachments) != 0 {
+		t.Errorf("unexpected card: %+v", msg)
+	}
+	// It is a message from a person, so it counts as unread, unlike a notice.
+	if ch, err := st.GetChat(context.Background(), chat.ID); err != nil || ch.UnreadCount != 2 || ch.LastMessage.Text != model.ViewOnceText {
+		t.Errorf("unexpected chat: %+v %v", ch, err)
+	}
+}
+
+// A connector that fetches a view-once photo anyway: the photo is not kept.
+func TestMarkedViewOnceMediaIsNotKept(t *testing.T) {
+	m, st, client, _ := startFake(t)
+	ctx := context.Background()
+	chat := openChat(t, st, client, "bob")
+	nb, err := m.net("signal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	uri, _, err := nb.mx.bot.UploadMedia(ctx, "", []byte("\xff\xd8\xff once"), "once.jpg", "image/jpeg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.receiveContent("bob", "bob", "once-2", &bridgev2.ConvertedMessagePart{Type: event.EventMessage, Content: &event.MessageEventContent{
+		MsgType: event.MsgImage, Body: "once.jpg", URL: uri, BeeperViewLimited: &event.BeeperViewLimitedMedia{Type: "count", Count: 1},
+	}})
+	if msg := lastMessage(t, st, chat.ID, model.KindViewOnce); len(msg.Attachments) != 0 || msg.Text != model.ViewOnceText {
+		t.Errorf("unexpected card: %+v", msg)
+	}
+	if _, err = m.media.Read(mediaIDFromURI(uri)); err == nil {
+		t.Error("the photo is still stored")
+	}
+}
+
+func TestViewOnceNotices(t *testing.T) {
+	for body, want := range map[string]bool{
+		"You received a view once message. For added privacy, you can only open it on the WhatsApp app.": true,
+		"You sent a view once message from another device.":                                              true,
+		"This photo can only be viewed once. Use the Instagram app to view.":                             true,
+		"This video can only be replayed once. Use the Messenger app to view.":                           true,
+		"This message is in a restricted chat, which WhatsApp only shows on your phone.":                 false,
+		"Sent a view-once message.": true,
+		"Missed voice call":         false,
+	} {
+		if got := isViewOnceNotice(body); got != want {
+			t.Errorf("%q: got %v", body, got)
+		}
+	}
+}

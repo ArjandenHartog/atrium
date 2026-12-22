@@ -64,7 +64,7 @@ To work on the UI without the core, run `cd app && npm run dev:web` for the mock
 ### Go
 
 - Format with `gofmt`. CI runs `gofmt -l` and `go vet`.
-- Keep the core pure Go (`CGO_ENABLED=0`). Do not add cgo dependencies without a discussion.
+- Keep the core pure Go (`CGO_ENABLED=0`). Do not add cgo dependencies without a discussion. Signal is the one exception, behind the build tag `signal` ([docs/signal.md](docs/signal.md)).
 - Pass `context.Context` first, wrap errors with `%w`, and never log message content, tokens or phone numbers.
 - Add tests next to the code. Use the race detector locally when you touch concurrency: `go test -race ./...`.
 

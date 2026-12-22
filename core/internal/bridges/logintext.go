@@ -3,6 +3,7 @@ package bridges
 import (
 	"fmt"
 
+	discord "go.mau.fi/mautrix-discord/pkg/connector"
 	linkedin "go.mau.fi/mautrix-linkedin/pkg/connector"
 	messenger "go.mau.fi/mautrix-meta/pkg/connector"
 	instagram "go.mau.fi/mautrix-meta/pkg/igconnector"
@@ -34,10 +35,14 @@ var (
 		"messenger/" + messenger.FlowIDMessengerCookies: {"Sign in with Messenger", "For accounts without a Facebook profile."},
 		"linkedin/" + linkedin.FlowIDCookies:            inBrowser,
 		"linkedin/" + linkedin.FlowIDPassword:           inAtrium,
+		"signal/qr":                                     {"Scan a QR code", "Links this computer to the Signal app on your phone, like Signal Desktop."},
 		"slack/" + slack.LoginFlowIDEmail:               {"Use your email address", "Slack sends you a code. You then pick a workspace."},
 		"slack/" + slack.LoginFlowIDAuthToken:           {"Sign in on the website", "For workspaces with their own sign-in page, such as Google or Okta."},
 		"twitter/" + twitter.LoginFlowIDCookies:         inBrowser,
 		"twitter/" + twitter.LoginFlowIDPassword:        inAtrium,
+		"discord/" + discord.LoginFlowIDRemoteAuth:      {"Scan a QR code", "The quickest way: scan it with the Discord app on your phone."},
+		"discord/" + discord.LoginFlowIDBrowser:         {"Sign in on the website", "Opens the normal Discord sign-in page. Discord does not allow unofficial apps and can restrict an account for it."},
+		"discord/" + discord.LoginFlowIDMachine:         inAtrium,
 		"gmessages/google":                              {"Sign in with Google", "Then tap the matching emoji on your phone."},
 		"gmessages/qr":                                  {"Scan a QR code", "In Google Messages, open Device pairing on your phone."},
 		"bluesky/password":                              {"Use an app password", "Make one in Bluesky under Settings, Privacy and security, App passwords, and allow direct messages."},
@@ -65,8 +70,12 @@ func describeStep(network string, s *bridgev2.LoginStep) string {
 		switch network {
 		case "whatsapp":
 			return "On your phone, open WhatsApp, go to Settings, then Linked devices, and tap Link a device."
+		case "signal":
+			return "On your phone, open Signal, go to Settings, then Linked devices, and tap Link a new device."
 		case "telegram":
 			return "On your phone, open Telegram, go to Settings, then Devices, and tap Link desktop device."
+		case "discord":
+			return "On your phone, open Discord, tap your photo, then the settings wheel, and tap Scan QR Code."
 		case "gmessages":
 			return "On your phone, open Google Messages, tap your photo, then Device pairing, and tap QR code scanner."
 		}

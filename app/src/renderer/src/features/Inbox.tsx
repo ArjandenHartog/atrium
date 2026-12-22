@@ -608,7 +608,7 @@ function Health() {
   const list = Object.values(accounts)
   const lines = healthLines(list, networks, now)
   const ok = connectedCount(list)
-  const { reconnectAccount, openSettings, showToast, setView } = useStore.getState()
+  const { reconnectAccount, openSettings, showToast, signIn: signInTo } = useStore.getState()
 
   return (
     <div className="inbox-health" role="status">
@@ -628,7 +628,8 @@ function Health() {
         </button>
       )}
       {lines.map((line) => {
-        const state = accounts[line.accountId]?.state
+        const account = accounts[line.accountId]
+        const state = account?.state
         const signIn = state === 'bad_credentials' || state === 'logged_out'
         return (
           <span key={line.accountId} title={accounts[line.accountId]?.state_message}>
@@ -639,7 +640,7 @@ function Health() {
                 className="link-btn"
                 onClick={() =>
                   signIn
-                    ? setView('add-account')
+                    ? account && signInTo(account.network)
                     : void reconnectAccount(line.accountId).catch(() =>
                         showToast('Could not reconnect', { tone: 'error' }),
                       )

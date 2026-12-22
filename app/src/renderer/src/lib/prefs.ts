@@ -59,6 +59,8 @@ export interface Prefs {
   hideReceipts: boolean
   hideTyping: boolean
   hideDeleted: boolean
+  /** Pin, mute and mark as unread on the network itself too. */
+  mirror: boolean
   chats: Record<string, ChatPrefs>
 
   /** Seconds to take back a message before it goes out. */
@@ -101,6 +103,7 @@ export const defaultPrefs: Prefs = {
   hideReceipts: false,
   hideTyping: false,
   hideDeleted: false,
+  mirror: false,
   chats: {},
   undoSend: 0,
   snippets: [],

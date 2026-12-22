@@ -77,6 +77,31 @@ func (m *Manager) FindPerson(ctx context.Context, accountID, identifier string) 
 	return &p, nil
 }
 
+// SearchPeople finds people by name, on networks that can search beyond the address book. The
+// list is empty on the others.
+func (m *Manager) SearchPeople(ctx context.Context, accountID, query string) ([]model.Person, error) {
+	_, ul, err := m.connectedLogin(ctx, accountID)
+	if err != nil {
+		return nil, err
+	}
+	out := []model.Person{}
+	if _, ok := ul.Client.(bridgev2.UserSearchingNetworkAPI); !ok {
+		return out, nil
+	}
+	resp, err := provisionutil.SearchUsers(ctx, ul, query)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range resp.Results {
+		if r != nil && (r.Name != "" || len(r.Identifiers) > 0) {
+			p := person(r)
+			p.Name = firstNonEmpty(p.Name, p.Handle)
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
 // StartChat opens (or creates) the direct chat with a person.
 func (m *Manager) StartChat(ctx context.Context, accountID, personID string) (*model.Chat, error) {
 	if chat, err := m.store.ChatWithPerson(ctx, accountID, personID); err == nil {

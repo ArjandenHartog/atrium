@@ -263,6 +263,14 @@ export interface Person {
   is_me?: boolean
 }
 
+/** A place with many chats on a network, such as a Discord server. */
+export interface Space {
+  id: string
+  name: string
+  /** Its chats come in. */
+  on: boolean
+}
+
 export interface GroupSpec {
   type: string
   name_needed: boolean
@@ -311,7 +319,7 @@ export interface Message {
   network: NetworkID
   sender: { id: string; name: string; is_me: boolean; avatar_url?: string }
   timestamp: number
-  kind: 'text' | 'media' | 'poll' | 'location' | 'contact' | 'notice' | 'system'
+  kind: 'text' | 'media' | 'poll' | 'location' | 'contact' | 'view_once' | 'notice' | 'system'
   text: string
   html?: string
   attachments: Attachment[]

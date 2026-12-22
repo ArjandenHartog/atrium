@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AtriumClient } from '@/api/client'
 import { setClient } from '@/api/session'
+import { defaultPrefs } from '@/lib/prefs'
 import { chat } from '@/testing/fixtures'
 import { createConversationActions } from './conversations'
 import type { Get, Set } from './slice'
@@ -12,7 +13,7 @@ let client: { patchChat: ReturnType<typeof vi.fn>; patchChats: ReturnType<typeof
 
 beforeEach(() => {
   const chats = Object.fromEntries(Array.from({ length: 6 }, (_, i) => [`c${i}`, chat(`c${i}`)]))
-  state = { chats, showToast: vi.fn() } as unknown as AppState
+  state = { chats, showToast: vi.fn(), prefs: defaultPrefs } as unknown as AppState
   client = {
     patchChat: vi.fn(async () => chat('c0')),
     patchChats: vi.fn(async (ids: string[]) => ({
@@ -63,5 +64,15 @@ describe('patchChats', () => {
     await actions.patchChats(['c1', 'c2'], { archived: true })
     expect(state.chats.c1?.archived).toBe(false)
     expect(state.chats.c2?.archived).toBe(false)
+  })
+
+  it('repeats pin and mute on the network only when the setting is on', async () => {
+    const mirrored = (): unknown[] => client.patchChat.mock.calls.map((c) => c[2])
+    await actions.patchChats(['c0'], { pinned: true })
+    state = { ...state, prefs: { ...defaultPrefs, mirror: true } }
+    await actions.patchChats(['c0'], { pinned: false })
+    await actions.patchChats(['c0'], { muted_until: null })
+    await actions.patchChats(['c0'], { archived: true })
+    expect(mirrored()).toEqual([false, true, true, false])
   })
 })

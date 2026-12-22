@@ -1198,6 +1198,19 @@
   background: var(--surface);
 }
 
+/* A message that opens once, on the phone */
+.view-once {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 230px;
+  max-width: 100%;
+  padding: 8px 12px 8px 8px;
+  border: 1px dashed var(--border);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+}
+
 .contact-head {
   display: flex;
   align-items: center;

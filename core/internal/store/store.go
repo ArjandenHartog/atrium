@@ -11,12 +11,14 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	_ "modernc.org/sqlite" // pure-Go SQLite driver, registered as "sqlite"
 
+	"github.com/IAMichan/atrium/core/internal/backup"
 	"github.com/IAMichan/atrium/core/internal/events"
 	"github.com/IAMichan/atrium/core/internal/model"
 )
@@ -25,9 +27,10 @@ import (
 var ErrNotFound = errors.New("not found")
 
 type Store struct {
-	w   *sql.DB
-	r   *sql.DB
-	hub *events.Hub
+	w    *sql.DB
+	r    *sql.DB
+	hub  *events.Hub
+	path string
 
 	// tsIndex is set once messages_ts exists (see buildIndexes); searches
 	// that walk messages newest first need it.
@@ -93,12 +96,43 @@ func Open(ctx context.Context, path string, hub *events.Hub) (*Store, error) {
 	r.SetMaxOpenConns(4)
 	r.SetMaxIdleConns(4)
 	r.SetConnMaxLifetime(0)
-	s := &Store{w: w, r: r, hub: hub}
+	s := &Store{w: w, r: r, hub: hub, path: path}
 	// A message that was being sent when the program ended may or may not have gone out.
 	// It is never sent again by itself; the person decides (see ScheduledInterrupted).
 	_, _ = w.ExecContext(ctx, `UPDATE scheduled SET error = ? WHERE error = ?`, ScheduledInterrupted, ScheduledSending)
 	s.startBackground()
 	return s, nil
+}
+
+// Snapshot copies the database into dir while it stays in use.
+func (s *Store) Snapshot(ctx context.Context, dir string) error {
+	db, err := sql.Open("sqlite", dsn(s.path, true))
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	return backup.CopyDB(ctx, db, filepath.Join(dir, "atrium.db"))
+}
+
+// CheckFile says whether a database file can be used by this version: whole, and not newer.
+func CheckFile(ctx context.Context, path string) error {
+	db, err := sql.Open("sqlite", dsn(path, true))
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	var v int
+	if err = db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v); err != nil {
+		return backup.ErrDamaged
+	}
+	if v > len(migrations) {
+		return errors.New("this backup was made by a newer version of Atrium: update Atrium first")
+	}
+	var result string
+	if err = db.QueryRowContext(ctx, "PRAGMA quick_check(1)").Scan(&result); err != nil || result != "ok" || v == 0 {
+		return backup.ErrDamaged
+	}
+	return nil
 }
 
 func (s *Store) Close() error {
@@ -117,6 +151,15 @@ var slowIndexes = []struct{ name, ddl string }{
 	{"messages_txn", `CREATE INDEX IF NOT EXISTS messages_txn ON messages(chat_id, client_txn_id) WHERE client_txn_id <> ''`},
 }
 
+// viewOnceRepair turns view-once messages that an earlier version stored as a long notice into the
+// kind they have now. It is no numbered migration: it changes no table, so the database still opens
+// in that earlier version. The search index finds the rows, and there are none the second time.
+const viewOnceRepair = `
+UPDATE messages SET kind = 'view_once', text = 'View-once message', html = ''
+WHERE rowid IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH '"a view once message"')
+	AND kind = 'notice'
+	AND (text LIKE 'You received a view once message%' OR text LIKE 'You sent a view once message%')`
+
 func (s *Store) startBackground() {
 	var have int
 	_ = s.w.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = 'messages_ts'`).Scan(&have)
@@ -126,6 +169,7 @@ func (s *Store) startBackground() {
 	s.bg.Add(1)
 	go func() {
 		defer s.bg.Done()
+		_, _ = s.w.ExecContext(ctx, viewOnceRepair)
 		for _, ix := range slowIndexes {
 			if ctx.Err() != nil {
 				return

@@ -16,6 +16,7 @@ import type { Conversation } from '@/lib/merge'
 import { buildTimeline, findFirstUnreadId, type TimelineItem } from '@/lib/timeline'
 import { useStore } from '@/store'
 import { MessageRow } from './MessageRow'
+import { HistoryStart } from './thread-parts/HistoryStart'
 
 const NEAR_BOTTOM = 80
 const LOAD_OLDER_AT = 600
@@ -347,11 +348,7 @@ export function Timeline({ conversation, messages, merged }: Props) {
         aria-label="Messages"
       >
         <div className="timeline-spacer" />
-        {ready && !meta.hasMore && (
-          <div className="separator notice timeline-start">
-            This is the start of the conversation
-          </div>
-        )}
+        {ready && !meta.hasMore && <HistoryStart conversation={conversation} />}
         {
           <Virtualizer
             key={epoch}

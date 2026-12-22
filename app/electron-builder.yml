@@ -30,6 +30,8 @@ extraResources:
     filter:
       - atriumd
       - atriumd.exe
+      # Only there in a build with Signal, see docs/signal.md.
+      - signal_ffi.dll
   - from: resources
     to: resources
     filter:

@@ -176,7 +176,7 @@ function phoneBased(network: string): boolean {
 function lookupHint(network: string, name: string): string {
   return phoneBased(network)
     ? `Pick someone below, or type a phone number with the country code to find someone on ${name}.`
-    : `Pick someone below, or type a username to find someone on ${name}.`
+    : `Pick someone below, or type a name or username to find someone on ${name}.`
 }
 
 function specLabel(type: string): string {

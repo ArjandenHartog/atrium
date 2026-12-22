@@ -41,6 +41,9 @@ type Connector struct {
 	Flows []string
 	// Setup is set when the network needs something before the first login.
 	Setup Setup
+	// MarksViewOnce is set for a connector that has no way to leave view-once media out. It then
+	// marks them, and localMX keeps only a card.
+	MarksViewOnce bool
 }
 
 // Setup asks the user for values a connector needs once, such as API keys.
@@ -179,6 +182,7 @@ func (m *Manager) Start(ctx context.Context) error {
 			}
 		}(c)
 	}
+	go m.watchSleep(ctx)
 	return nil
 }
 
@@ -195,7 +199,9 @@ func (m *Manager) startNetwork(ctx context.Context, dir string, c Connector) err
 	log := m.log.With().Str("network", c.Network).Logger()
 	db.Log = dbutil.ZeroLogger(log.With().Str("db_section", "main").Logger())
 	mx := newLocalMX(m, c.Network)
-	br := bridgev2.NewBridge(networkid.BridgeID(c.Network), db, log, bridgeConfig(), mx, nc, func(br *bridgev2.Bridge) bridgev2.CommandProcessor {
+	cfg := bridgeConfig()
+	cfg.ViewLimitedMedia = c.MarksViewOnce
+	br := bridgev2.NewBridge(networkid.BridgeID(c.Network), db, log, cfg, mx, nc, func(br *bridgev2.Bridge) bridgev2.CommandProcessor {
 		return commands.NewProcessor(br)
 	})
 	nb := &netBridge{network: c.Network, conn: c, dir: dir, br: br, mx: mx, db: db}
