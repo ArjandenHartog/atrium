@@ -22,7 +22,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Tests for the shared app logic (Vitest) and the core (Go).
 - CI, release, CodeQL and Scorecard workflows, issue forms and a pull request template.
 - Discord: sign in with a QR code, the website, or email and password. Direct messages come in by themselves; you choose which servers do, and their channels start under Low priority.
-- Signal, in a build you make yourself with `core/scripts/build-signal.ps1` ([docs/signal.md](docs/signal.md)). The normal build stays pure Go and lists it as planned.
+- Signal. The installers have it; a core you build with `make core` stays pure Go and lists it as planned, see [docs/signal.md](docs/signal.md) for the build with Signal.
 - Dutch. The interface follows the language of your computer, or pick one under Settings, System. Times you type for a reminder work in Dutch too ("vrijdag 9 uur"). Account and sync is still in English.
 - Instagram stories on the Status page, next to the WhatsApp updates. Atrium asks for them now and then and when you open the page, does not tell anyone that you looked, and removes them after a day.
 - Encrypted backups and restore (Settings, System): one file, one password, nothing leaves your computer.
