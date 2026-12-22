@@ -8,7 +8,8 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const appDir = join(dirname(fileURLToPath(import.meta.url)), '..')
-const electron = createRequire(import.meta.url)('electron')
+/** Only needed for a build in out/: a packaged app brings its own. */
+const findElectron = () => createRequire(import.meta.url)('electron')
 /** ATRIUM_OUT runs a build in another folder than "out". */
 const entry = process.env.ATRIUM_OUT
   ? join(appDir, process.env.ATRIUM_OUT, 'main/index.js')
@@ -38,7 +39,7 @@ export async function launch({
     ...(packaged ? ['--atrium-dev'] : []),
     ...args,
   ]
-  const child = spawn(packaged ?? electron, packaged ? flags : [entry, ...flags], {
+  const child = spawn(packaged ?? findElectron(), packaged ? flags : [entry, ...flags], {
     env: {
       ...(packaged ? {} : { ATRIUM_CORE: join(appDir, '../core/bin', exe) }),
       ...process.env,

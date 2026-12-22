@@ -3,7 +3,8 @@
 appId: chat.atrium.app
 productName: Atrium
 copyright: Copyright (c) Atrium contributors
-artifactName: ${productName}-${version}-${os}-${arch}.${ext}
+# No version in the file names, so releases/latest/download/<name> always works.
+artifactName: ${productName}-${os}-${arch}.${ext}
 
 directories:
   output: release
@@ -45,6 +46,8 @@ win:
   target:
     - target: nsis
       arch: [x64]
+    - target: msi
+      arch: [x64]
     - target: portable
       arch: [x64]
 nsis:
@@ -53,17 +56,22 @@ nsis:
   allowToChangeInstallationDirectory: true
   deleteAppDataOnUninstall: false
 portable:
-  artifactName: ${productName}-${version}-portable.${ext}
+  artifactName: ${productName}-${os}-${arch}-portable.${ext}
+msi:
+  oneClick: true
+  perMachine: false
+  runAfterFinish: false
 
 mac:
   icon: build/icon.png
   category: public.app-category.social-networking
+  # Not notarized yet. Apple Silicon only starts signed code, so sign ad hoc; the hardened
+  # runtime would then refuse the Electron framework, because there is no team ID.
+  identity: '-'
+  hardenedRuntime: false
   target:
     - target: dmg
     - target: zip
-dmg:
-  artifactName: ${productName}-${version}-${arch}.${ext}
-
 linux:
   icon: build/icon.png
   category: Network;InstantMessaging;Chat
@@ -72,3 +80,7 @@ linux:
   target:
     - AppImage
     - deb
+appImage:
+  artifactName: ${productName}-${os}-x64.${ext}
+deb:
+  artifactName: ${productName}-${os}-x64.${ext}

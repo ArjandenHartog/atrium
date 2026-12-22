@@ -71,6 +71,9 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      - name: Test the release scripts
+        working-directory: scripts
+        run: node --test release.test.mjs
 
   smoke:
     name: smoke (Linux, xvfb)
@@ -100,6 +103,8 @@ jobs:
           npm ci
           npx install-electron --no
           npm run build
+      # Runners forbid the user namespaces that the Chromium sandbox needs.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Start the app against the demo core and check it
         working-directory: app
         run: xvfb-run --auto-servernum --server-args="-screen 0 1440x900x24" npm run smoke

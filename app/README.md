@@ -55,7 +55,7 @@ npm run dist:linux              # AppImage and deb
 npx electron-builder --win --dir   # only the unpacked app, quick to test
 ```
 
-The result is in `release/`. To install without a wizard use `Atrium-<version>-win-x64.exe /S`
+The result is in `release/`. To install without a wizard use `Atrium-win-x64.exe /S`
 (add `/D=<folder>` as the last argument to choose the folder). In Git Bash run it with
 `MSYS_NO_PATHCONV=1` or from PowerShell: Git Bash rewrites `/S` into a path, the installer then
 starts its wizard and waits for a click, which looks like a hang. The config is [electron-builder.yml](electron-builder.yml): app id

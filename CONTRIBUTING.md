@@ -89,3 +89,7 @@ See [docs/adding-a-network.md](docs/adding-a-network.md). Open a "Network reques
 ## License
 
 Contributions are licensed under AGPL-3.0-only, like the rest of the project.
+
+## Releases
+
+Maintainers start **Actions, Release, Run workflow** and choose which number goes up (or push a tag such as `v0.2.0-beta.1`). The run needs a green CI on `main`. It builds a beta, installs and starts every installer on Windows, macOS and Linux, publishes the beta, checks the published files, and then does the same for the release itself. If anything fails, it stops and the last release stays the latest one. *Stop after the beta* gives people time to try it first.

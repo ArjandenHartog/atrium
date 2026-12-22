@@ -2,7 +2,8 @@
 // the demo reply arrives, search finds a message and the page logs no errors.
 // Needs a build (npm run build) and the core (make core). Exit code 1 on any failure.
 //   node scripts/smoke.mjs            ATRIUM_OUT=out-x for a build in another folder,
-//   ATRIUM_EXE=release/win-unpacked/Atrium.exe to test a packaged app instead of the build
+//   ATRIUM_EXE=release/win-unpacked/Atrium.exe to test a packaged app instead of the build,
+//   ATRIUM_VERSION=1.2.3 to check that the app says it is that version
 import { resolve } from 'node:path'
 import { launch } from './drive.mjs'
 
@@ -57,6 +58,8 @@ try {
       return { version: await a.getAppVersion(), keys: Object.keys(settings).sort().join(), refused }
     })()`)
     assert(/^\d+\.\d+/.test(info.version), `odd version ${info.version}`)
+    const want = process.env.ATRIUM_VERSION
+    assert(!want || info.version === want, `version ${info.version}, expected ${want}`)
     assert(info.keys === 'globalHotkey,openAtLogin,proxy,tray', `odd settings ${info.keys}`)
     assert(info.refused, 'a wrong shortcut was accepted')
   })
