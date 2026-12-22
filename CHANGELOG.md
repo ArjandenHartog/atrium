@@ -45,6 +45,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - WhatsApp: older photos, videos, stickers and files that your phone sends again now show up. Atrium stored them but left an empty line in the chat. What an earlier version left out is put back by itself.
 - When a network cannot deliver something, the chat says so in plain words, in Dutch too, and not in the connector's own terms.
+- On a Mac, Atrium no longer keeps loading after an update while macOS waits for access to the keychain.
 - An avatar without a photo no longer shows a broken character when the name has an emoji; a name of only emoji shows that emoji, and a phone number shows a person.
 - Atrium stays in front after you signed in on a website, instead of going behind other windows just when the account is connected.
 - Sign-in windows that wait for a captcha no longer draw it again every second.
