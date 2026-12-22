@@ -1,3 +1,4 @@
+import { UserRound } from 'lucide-react'
 import { useState } from 'react'
 import type { NetworkID } from '@/api/types'
 import { getClient } from '@/api/session'
@@ -25,9 +26,9 @@ export function Avatar({ name, seed, url, size = 40, networks }: Props) {
   return (
     <span className="avatar" style={{ width: size, height: size }} aria-hidden="true">
       <span
-        className="avatar-face"
+        className={src ? 'avatar-face' : 'avatar-face plain'}
         style={{
-          background: src ? undefined : avatarColor(seed ?? name),
+          backgroundColor: src ? undefined : avatarColor(seed ?? name),
           fontSize: Math.round(size * 0.38),
         }}
       >
@@ -44,7 +45,7 @@ export function Avatar({ name, seed, url, size = 40, networks }: Props) {
             }}
           />
         ) : (
-          initials(name)
+          (initials(name) ?? <UserRound size={Math.round(size * 0.52)} strokeWidth={2} />)
         )}
       </span>
       {networks && networks.length > 0 && (
