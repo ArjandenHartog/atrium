@@ -212,11 +212,29 @@ export function openLoginWindow(
   }
 
   return new Promise<LoginWindowResult>((resolve) => {
+    /**
+     * Hides the sign-in window and puts Atrium in front. When a child window that has the focus is
+     * destroyed, Windows gives the focus to another program and Atrium ends up behind it, so it
+     * looked as if Atrium went away right when the account was connected.
+     */
+    const handBack = (): void => {
+      const wasInFront = !win.isDestroyed() && win.isFocused()
+      if (!win.isDestroyed()) {
+        win.setParentWindow(null)
+        win.hide()
+      }
+      if (!parent || parent.isDestroyed()) return
+      if (parent.isMinimized()) parent.restore()
+      parent.show()
+      if (wasInFront) parent.focus()
+    }
+
     const finish = async (result: LoginWindowResult): Promise<void> => {
       if (finished) return
       finished = true
       clearInterval(poll)
       clearTimeout(timeout)
+      handBack()
       resolve(result)
       await ses.clearStorageData().catch(() => undefined)
       await ses.clearCache().catch(() => undefined)
