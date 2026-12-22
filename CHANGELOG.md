@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- Copy image and Save image, in the menu of a photo or sticker. The full-window viewer can copy a photo too.
 - Esc closes the open chat, also from the message field. What you typed stays as a draft.
 - What's new: every beta and release lists what changed in it, on GitHub and in Settings, About. The app has the list with it, so it works offline.
 - Status updates have their own page, with a full-window viewer, instead of a chat in the inbox. Looking at one tells nobody.
@@ -54,6 +55,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- "Copy text" and the other copy buttons work again in the desktop app. They always said "Could not copy".
 - With two accounts on one network in the same group, a message from the one no longer shows up as your own in the chat of the other. It counts as unread and sends a notification again, and the member list shows the other account as a member.
 - The sync server answers health checks on its bare address too, so an uptime monitor no longer reports a working server as down.
 - A photo or video that did not load once no longer stays on "Not available". Atrium loads it again by itself, and after a few tries a click does it.
