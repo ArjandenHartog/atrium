@@ -32,6 +32,9 @@
   background: none;
   line-height: 20px;
   resize: none;
+  /* Grows with the text without a script that measures it on every key. */
+  field-sizing: content;
+  max-height: 200px;
 }
 
 .tool-btn {

@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import { buildConversations, filterConversations, type Conversation } from '@/lib/merge'
 import { useStore } from '@/store'
-import { inboxFilter } from '@/store/selectors'
+import { conversationByKey, inboxFilter } from '@/store/selectors'
 import { useNow } from './useNow'
 
 // Rail, Inbox, palette and the open conversation all ask for the same list; with thousands of
@@ -26,12 +26,15 @@ export function useAllConversations(): Conversation[] {
   return useMemo(() => sharedConversations(chats, contacts, now), [chats, contacts, now])
 }
 
+const NO_DRAFTS = {}
+
 export function useVisibleConversations(all: Conversation[]): Conversation[] {
   const tab = useStore((s) => s.tab)
   const networkFilter = useStore((s) => s.networkFilter)
   const labelFilter = useStore((s) => s.labelFilter)
   const labels = useStore((s) => s.labels)
-  const drafts = useStore((s) => s.drafts)
+  // Only the drafts tab filters on them; a letter typed in the composer changes nothing here.
+  const drafts = useStore((s) => (s.tab === 'drafts' ? s.drafts : NO_DRAFTS))
   const now = useNow()
   return useMemo(
     () =>
@@ -44,7 +47,7 @@ export function useVisibleConversations(all: Conversation[]): Conversation[] {
 }
 
 export function useActiveConversation(): Conversation | null {
-  const key = useStore((s) => s.activeKey)
-  const all = useAllConversations()
-  return useMemo(() => all.find((c) => c.key === key) ?? null, [all, key])
+  // Picked inside the selector, so a message in another chat does not render the open one.
+  const now = useNow()
+  return useStore((s) => (s.activeKey ? conversationByKey(s, s.activeKey, now) : null))
 }

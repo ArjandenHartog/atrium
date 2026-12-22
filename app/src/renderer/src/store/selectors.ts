@@ -1,4 +1,4 @@
-import type { Message } from '@/api/types'
+import type { Chat, Message } from '@/api/types'
 import {
   buildConversations,
   filterConversations,
@@ -11,12 +11,35 @@ export function allConversations(state: AppState, now: number): Conversation[] {
   return buildConversations(Object.values(state.chats), state.contacts, now)
 }
 
-export function conversationByKey(state: AppState, key: string, now: number): Conversation | null {
-  const members = Object.values(state.chats).filter((chat) => {
-    return key.startsWith('c:')
-      ? chat.kind === 'dm' && chat.contact_id === key.slice(2)
-      : chat.id === key.slice(5)
-  })
+let direct: { chats: AppState['chats']; byContact: Map<string, Chat[]> } | undefined
+
+/** Direct chats per contact, made once for each version of the chat list. */
+function directChats(chats: AppState['chats']): Map<string, Chat[]> {
+  if (direct?.chats === chats) return direct.byContact
+  const byContact = new Map<string, Chat[]>()
+  for (const id in chats) {
+    const chat = chats[id] as Chat
+    if (chat.kind !== 'dm' || !chat.contact_id) continue
+    const list = byContact.get(chat.contact_id)
+    if (list) list.push(chat)
+    else byContact.set(chat.contact_id, [chat])
+  }
+  direct = { chats, byContact }
+  return byContact
+}
+
+/** The same object as in the inbox list, and the same one again until something in it changes. */
+export function conversationByKey(
+  state: Pick<AppState, 'chats' | 'contacts'>,
+  key: string,
+  now: number,
+): Conversation | null {
+  const single = state.chats[key.slice(5)]
+  const members = key.startsWith('c:')
+    ? (directChats(state.chats).get(key.slice(2)) ?? [])
+    : single
+      ? [single]
+      : []
   if (members.length === 0) return null
   return buildConversations(members, state.contacts, now)[0] ?? null
 }

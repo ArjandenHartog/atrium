@@ -19,7 +19,8 @@ export function registerAppScheme(): void {
   protocol.registerSchemesAsPrivileged([
     {
       scheme: 'atrium',
-      privileges: { standard: true, secure: true, supportFetchAPI: true },
+      // codeCache keeps the compiled scripts between starts, as a browser does for http.
+      privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true },
     },
   ])
 }

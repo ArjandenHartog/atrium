@@ -66,6 +66,22 @@ function byTime(a: Message, b: Message): number {
   return a.timestamp - b.timestamp || a.id.localeCompare(b.id)
 }
 
+function mergeMessage(existing: Message, incoming: Message): Message {
+  const merged: Message = {
+    ...incoming,
+    client_txn_id: incoming.client_txn_id ?? existing.client_txn_id,
+  }
+  if (
+    existing.id === incoming.id &&
+    existing.status !== 'failed' &&
+    STATUS_RANK[existing.status] > STATUS_RANK[incoming.status] &&
+    !incoming.edited_at
+  ) {
+    merged.status = existing.status
+  }
+  return merged
+}
+
 /**
  * Inserts or replaces a message. A server message replaces the optimistic one that carries the
  * same `client_txn_id`, and a late, older delivery status never overwrites a newer one.
@@ -83,18 +99,7 @@ export function upsertMessage(list: Message[] | undefined, incoming: Message): M
     return last && byTime(last, incoming) > 0 ? next.sort(byTime) : next
   }
   const existing = current[index] as Message
-  let merged: Message = {
-    ...incoming,
-    client_txn_id: incoming.client_txn_id ?? existing.client_txn_id,
-  }
-  if (
-    existing.id === incoming.id &&
-    existing.status !== 'failed' &&
-    STATUS_RANK[existing.status] > STATUS_RANK[incoming.status] &&
-    !incoming.edited_at
-  ) {
-    merged = { ...merged, status: existing.status }
-  }
+  const merged = mergeMessage(existing, incoming)
   const next = [...current]
   next[index] = merged
   return merged.timestamp === existing.timestamp ? next : next.sort(byTime)
@@ -104,10 +109,60 @@ export function upsertMessages(
   messages: Record<string, Message[]>,
   incoming: Message[],
 ): Record<string, Message[]> {
-  const out = { ...messages }
-  for (const message of incoming)
-    out[message.chat_id] = upsertMessage(out[message.chat_id], message)
+  const byChat = new Map<string, Message[]>()
+  for (const message of incoming) {
+    const list = byChat.get(message.chat_id)
+    if (list) list.push(message)
+    else byChat.set(message.chat_id, [message])
+  }
+  let out = messages
+  for (const [chatId, list] of byChat) {
+    const next = upsertPage(messages[chatId], list)
+    if (next === messages[chatId]) continue
+    if (out === messages) out = { ...messages }
+    out[chatId] = next
+  }
   return out
+}
+
+/**
+ * upsertMessage for a whole page of one chat: one copy and at most one sort. Messages that did
+ * not change keep their object, so opening a chat again does not render every row again.
+ */
+function upsertPage(list: Message[] | undefined, incoming: Message[]): Message[] {
+  const next = [...(list ?? [])]
+  const byId = new Map<string, number>()
+  const byTxn = new Map<string, number>()
+  const note = (m: Message, index: number): void => {
+    if (!byId.has(m.id)) byId.set(m.id, index)
+    if (m.client_txn_id && !byTxn.has(m.client_txn_id)) byTxn.set(m.client_txn_id, index)
+  }
+  next.forEach(note)
+  let changed = !list
+  let sorted = true
+  for (const message of incoming) {
+    const index = Math.min(
+      byId.get(message.id) ?? Infinity,
+      (message.client_txn_id ? byTxn.get(message.client_txn_id) : undefined) ?? Infinity,
+    )
+    const existing = next[index]
+    if (!existing) {
+      const last = next[next.length - 1]
+      if (last && byTime(last, message) > 0) sorted = false
+      next.push(message)
+      note(message, next.length - 1)
+      changed = true
+      continue
+    }
+    const merged = mergeMessage(existing, message)
+    if (JSON.stringify(merged) === JSON.stringify(existing)) continue
+    next[index] = merged
+    note(merged, index)
+    if (merged.timestamp !== existing.timestamp) sorted = false
+    changed = true
+  }
+  if (!changed) return list as Message[]
+  return sorted ? next : next.sort(byTime)
 }
 
 export function removeMessage(

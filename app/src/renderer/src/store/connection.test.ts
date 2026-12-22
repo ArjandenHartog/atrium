@@ -65,6 +65,18 @@ describe('loadAll', () => {
     expect(shownAt).toEqual([true])
   })
 
+  it('shows the chats while the networks are still starting', async () => {
+    let started = (): void => {}
+    const networks = new Promise<never[]>((resolve) => (started = () => resolve([])))
+    setClient({ ...fakeClient(), networks: () => networks } as AtriumClient)
+    const load = useStore.getState().loadAll()
+    await vi.waitFor(() => expect(Object.keys(useStore.getState().chats)).toHaveLength(TOTAL))
+    expect(useStore.getState().loaded).toBe(true)
+    started()
+    await load
+    expect(useStore.getState().loadError).toBeNull()
+  })
+
   it('keeps an update that arrives while the rest loads', async () => {
     const renamed = { ...chat(3000), title: 'Renamed' }
     setClient(

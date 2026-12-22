@@ -370,3 +370,59 @@ func TestLogoutRemovesEverything(t *testing.T) {
 		t.Errorf("%d chats left", len(chats))
 	}
 }
+
+// slowNetwork takes as long to start as the test wants.
+type slowNetwork struct {
+	fakeNetwork
+	release chan struct{}
+}
+
+func (s *slowNetwork) Start(ctx context.Context) error {
+	<-s.release
+	return s.fakeNetwork.Start(ctx)
+}
+
+// The stored chats must not wait for a network that is slow to start, and what
+// does need that network must wait instead of failing.
+func TestStartDoesNotWaitForNetworks(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(t.Context(), filepath.Join(dir, "atrium.db"), events.NewHub())
+	if err != nil {
+		t.Fatal(err)
+	}
+	md, err := media.New(filepath.Join(dir, "media"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	slow := &slowNetwork{release: make(chan struct{})}
+	old := registry
+	registry = []Connector{{Network: "signal", New: func() (bridgev2.NetworkConnector, error) { return slow, nil }}}
+	m := NewManager(zerolog.Nop(), st, md, dir)
+	t.Cleanup(func() {
+		m.Stop()
+		_ = st.Close()
+		registry = old
+	})
+	if err = m.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	found := make(chan error, 1)
+	go func() {
+		_, err := m.net("signal")
+		found <- err
+	}()
+	select {
+	case <-found:
+		t.Fatal("the network was handed out before it had started")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(slow.release)
+	select {
+	case err = <-found:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("still waiting for a network that has started")
+	}
+}

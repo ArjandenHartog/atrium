@@ -320,3 +320,39 @@ describe('defaultChatId', () => {
     expect(defaultChatId(c!)).toBe('b')
   })
 })
+
+describe('reuse of built conversations', () => {
+  const a = chat('a', { contact_id: 'p1', last_activity_at: 200 })
+  const b = chat('b', { contact_id: 'p2', last_activity_at: 100 })
+  const find = (list: ReturnType<typeof buildConversations>, key: string) =>
+    list.find((c) => c.key === key)
+
+  it('keeps the object of a chat that did not change', () => {
+    const before = buildConversations([a, b], contacts, NOW)
+    const after = buildConversations([{ ...a, unread_count: 5 }, b], contacts, NOW + 1)
+    expect(find(after, 'c:p2')).toBe(find(before, 'c:p2'))
+    expect(find(after, 'c:p1')).not.toBe(find(before, 'c:p1'))
+    expect(find(after, 'c:p1')?.unread).toBe(5)
+  })
+
+  it('builds again when the contact changed or a chat joined it', () => {
+    buildConversations([a, b], contacts, NOW)
+    const renamed = { ...contacts, p1: contact('p1', 'Sanne Jansen') }
+    expect(find(buildConversations([a, b], renamed, NOW), 'c:p1')?.title).toBe('Sanne Jansen')
+    const extra = chat('a2', { contact_id: 'p1', network: 'telegram', last_activity_at: 50 })
+    expect(find(buildConversations([a, extra], contacts, NOW), 'c:p1')?.chatIds).toEqual([
+      'a',
+      'a2',
+    ])
+    expect(find(buildConversations([a], contacts, NOW), 'c:p1')?.chatIds).toEqual(['a'])
+  })
+
+  it('notices that a mute or a snooze ended, and works when the clock goes back', () => {
+    const quiet = chat('q', { muted_until: NOW + 10, snoozed_until: NOW + 20 })
+    const at = (now: number) => buildConversations([quiet], {}, now)[0]
+    expect(at(NOW)).toMatchObject({ muted: true, snoozedUntil: NOW + 20 })
+    expect(at(NOW + 10)).toMatchObject({ muted: false, snoozedUntil: NOW + 20 })
+    expect(at(NOW + 20)).toMatchObject({ muted: false, snoozedUntil: null })
+    expect(at(NOW)).toMatchObject({ muted: true, snoozedUntil: NOW + 20 })
+  })
+})

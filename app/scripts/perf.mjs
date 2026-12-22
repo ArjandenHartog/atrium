@@ -121,9 +121,11 @@ try {
     for (let i = 1; i <= 8; i++) {
       const row = document.querySelectorAll('.inbox-list .row-wrap')[i]?.querySelector('button, [role=option], a') ?? document.querySelectorAll('.inbox-list .row-wrap')[i]
       if (!row) break
+      const before = document.querySelector('.thread')
       const t = performance.now()
       row.click()
-      while (!document.querySelector('.thread [data-message]') && performance.now() - t < 3000) await new Promise((r) => setTimeout(r, 0))
+      // The chat that was open does not count: wait for the new one.
+      while ((document.querySelector('.thread') === before || !document.querySelector('.thread [data-message]')) && performance.now() - t < 3000) await new Promise((r) => setTimeout(r, 0))
       await frame()
       opens.push(performance.now() - t)
       await new Promise((r) => setTimeout(r, 200))

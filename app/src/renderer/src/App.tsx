@@ -16,7 +16,6 @@ const ZOOM: Record<TextSize, number> = { small: 0.9, normal: 1, large: 1.12, hug
 
 export function App() {
   useShortcuts()
-  useSystemHooks()
   const status = useStore((s) => s.coreStatus)
   const loaded = useStore((s) => s.loaded)
   const solo = useStore((s) => s.soloKey !== null)
@@ -37,6 +36,7 @@ export function App() {
       {!solo && <UpdateNotice />}
       <Overlays />
       <SyncBridge />
+      <SystemHooks />
     </div>
   )
 }
@@ -68,8 +68,11 @@ function CoreFailed() {
   )
 }
 
-/** Keeps the world outside React in step: theme, badge, notifications and read state. */
-function useSystemHooks(): void {
+/**
+ * Keeps the world outside React in step: theme, badge, notifications and read state. A component
+ * of its own, because it follows every chat: as a hook in App each message rendered the whole app.
+ */
+function SystemHooks(): null {
   const theme = useStore((s) => s.prefs.theme)
   useEffect(() => {
     applyTheme(theme)
@@ -119,4 +122,5 @@ function useSystemHooks(): void {
     window.addEventListener('focus', read)
     return () => window.removeEventListener('focus', read)
   }, [key])
+  return null
 }

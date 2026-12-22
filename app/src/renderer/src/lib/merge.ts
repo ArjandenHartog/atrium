@@ -96,24 +96,71 @@ function build(
   }
 }
 
+interface Built {
+  members: Chat[]
+  contact: Contact | undefined
+  /** Mutes and snoozes end by themselves: the result holds from `from` until just before `until`. */
+  from: number
+  until: number
+  conversation: Conversation
+}
+
+/** The last conversation built for a chat (the first of its group). Chats are never mutated. */
+const builtFor = new WeakMap<Chat, Built>()
+
+/**
+ * Gives back the same object as long as nothing it was made from changed. One new message then
+ * rebuilds one conversation instead of thousands, and only the row it belongs to renders again.
+ */
+function buildCached(members: Chat[], contact: Contact | undefined, now: number): Conversation {
+  const first = members[0] as Chat
+  const known = builtFor.get(first)
+  if (
+    known &&
+    known.contact === contact &&
+    now >= known.from &&
+    now < known.until &&
+    known.members.length === members.length &&
+    known.members.every((c, i) => c === members[i])
+  )
+    return known.conversation
+  let from = -Infinity
+  let until = Infinity
+  for (const c of members) {
+    for (const at of [c.muted_until, c.snoozed_until]) {
+      if (typeof at !== 'number') continue
+      if (at > now) until = Math.min(until, at)
+      else from = Math.max(from, at)
+    }
+  }
+  const conversation = build(conversationKey(first), members, contact, now)
+  builtFor.set(first, { members, contact, from, until, conversation })
+  return conversation
+}
+
 /** Groups DMs of the same contact into one conversation; everything else stands alone. */
 export function buildConversations(
   chats: Iterable<Chat>,
   contacts: Record<string, Contact>,
   now: number,
 ): Conversation[] {
-  const groups = new Map<string, Chat[]>()
+  const groups: Chat[][] = []
+  const byContact = new Map<string, Chat[]>()
   for (const chat of chats) {
-    const key = conversationKey(chat)
-    const list = groups.get(key)
-    if (list) list.push(chat)
-    else groups.set(key, [chat])
+    const contactId = chat.kind === 'dm' ? chat.contact_id : undefined
+    const list = contactId ? byContact.get(contactId) : undefined
+    if (list) {
+      list.push(chat)
+      continue
+    }
+    const group = [chat]
+    if (contactId) byContact.set(contactId, group)
+    groups.push(group)
   }
-  const conversations: Conversation[] = []
-  for (const [key, members] of groups) {
+  const conversations = groups.map((members) => {
     const contactId = members[0]?.contact_id
-    conversations.push(build(key, members, contactId ? contacts[contactId] : undefined, now))
-  }
+    return buildCached(members, contactId ? contacts[contactId] : undefined, now)
+  })
   return conversations.sort(
     (a, b) => Number(b.pinned) - Number(a.pinned) || b.lastActivityAt - a.lastActivityAt,
   )

@@ -26,6 +26,7 @@ import {
 import { displayName } from '@/lib/files'
 import {
   memo,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -119,7 +120,8 @@ export function Inbox() {
   const labelFilter = useStore((s) => s.labelFilter)
   const label = useStore((s) => (s.labelFilter ? s.labels[s.labelFilter] : undefined))
   const networks = useStore((s) => s.networks)
-  const drafts = useStore((s) => s.drafts)
+  // Which chats have a draft, not what it says: typing must not render the inbox.
+  const draftKeys = useStore((s) => Object.keys(s.drafts).join('\n'))
   const noAccounts = useStore((s) => Object.keys(s.accounts).length === 0)
   const { setTab, setPaletteOpen, loadAll, setNetworkFilter, setLabelFilter } = useStore.getState()
   const all = useAllConversations()
@@ -127,30 +129,24 @@ export function Inbox() {
   const list = useRef<VListHandle>(null)
   const [menu, setMenu] = useState<MenuState | null>(null)
 
-  const unread = useMemo(
-    () =>
-      all.filter((c) => c.unread > 0 && !c.archived && !c.muted && c.snoozedUntil === null).length,
-    [all],
-  )
-
   const counts = useMemo(() => {
-    const inNetwork = (c: Conversation): boolean =>
-      !networkFilter || c.networks.includes(networkFilter)
-    return {
-      requests: all.filter((c) => c.request && !c.archived && inNetwork(c)).length,
-      low: all.filter((c) => c.lowPriority && !c.request && !c.archived && inNetwork(c)).length,
-      lowUnread: all.filter(
-        (c) =>
-          c.lowPriority &&
-          c.unread > 0 &&
-          !c.request &&
-          !c.archived &&
-          c.snoozedUntil === null &&
-          inNetwork(c),
-      ).length,
-      drafts: all.filter((c) => drafts[c.key] && inNetwork(c)).length,
+    const drafts = new Set(draftKeys.split('\n'))
+    const out = { unread: 0, requests: 0, low: 0, lowUnread: 0, drafts: 0 }
+    for (const c of all) {
+      const waiting = c.unread > 0 && c.snoozedUntil === null
+      if (waiting && !c.archived && !c.muted) out.unread += 1
+      if (networkFilter && !c.networks.includes(networkFilter)) continue
+      if (drafts.has(c.key)) out.drafts += 1
+      if (c.archived) continue
+      if (c.request) out.requests += 1
+      else if (c.lowPriority) {
+        out.low += 1
+        if (waiting) out.lowUnread += 1
+      }
     }
-  }, [all, drafts, networkFilter])
+    return out
+  }, [all, draftKeys, networkFilter])
+  const { unread } = counts
 
   const items = useMemo<Item[]>(() => {
     const out: Item[] = []
@@ -163,10 +159,10 @@ export function Inbox() {
   }, [visible, tab, labelFilter, counts])
 
   const focusKey = useMemo(() => {
-    const keys = visible.map((c) => c.key)
-    if (cursorKey && keys.includes(cursorKey)) return cursorKey
-    if (activeKey && keys.includes(activeKey)) return activeKey
-    return keys[0] ?? null
+    const shown = (key: string | null): boolean => !!key && visible.some((c) => c.key === key)
+    if (shown(cursorKey)) return cursorKey
+    if (shown(activeKey)) return activeKey
+    return visible[0]?.key ?? null
   }, [visible, cursorKey, activeKey])
 
   const cursorIndex = items.findIndex((i) => i.type === 'chat' && i.id === cursorKey)
@@ -183,6 +179,12 @@ export function Inbox() {
     })
     return () => cancelAnimationFrame(frame)
   }, [cursorIndex, cursorKey])
+
+  // Stable, so a row only renders again when its own chat changed.
+  const openMenu = useCallback(
+    (conversation: Conversation, x: number, y: number) => setMenu({ conversation, x, y }),
+    [],
+  )
 
   const onListKey = (event: KeyboardEvent): void => {
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
@@ -286,7 +288,7 @@ export function Inbox() {
                 key={item.id}
                 conversation={item.conversation}
                 tabbable={item.id === focusKey}
-                onMenu={(conversation, x, y) => setMenu({ conversation, x, y })}
+                onMenu={openMenu}
               />
             )
           }
@@ -481,6 +483,10 @@ const Row = memo(function Row({ conversation: c, tabbable, onMenu }: RowProps) {
         data-key={c.key}
         tabIndex={tabbable ? 0 : -1}
         aria-current={active || undefined}
+        // Half a click ahead: the messages are there when the button comes up.
+        onPointerDown={(event) => {
+          if (event.button === 0) useStore.getState().preloadTimeline(c.key)
+        }}
         onClick={() => useStore.getState().openConversation(c.key)}
         onKeyDown={onKeyDown}
       >
