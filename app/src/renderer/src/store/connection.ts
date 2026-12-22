@@ -2,7 +2,15 @@ import type { CoreConnection, CoreStatus } from '@shared/ipc'
 import type { StreamHandle } from '@/api/client'
 import { createHttpClient, type AtriumClient } from '@/api/http'
 import { getClient, setClient } from '@/api/session'
-import type { Chat, ChatFilter, LoginStep, Message, Reminder, StreamEvent } from '@/api/types'
+import type {
+  Chat,
+  ChatFilter,
+  HistoryImport,
+  LoginStep,
+  Message,
+  Reminder,
+  StreamEvent,
+} from '@/api/types'
 import { shouldNotify } from '@/lib/chats'
 import { isQuiet } from '@/lib/prefs'
 import { playSound } from '@/lib/sound'
@@ -159,6 +167,10 @@ export function createConnectionActions(set: Set, get: Get): ConnectionActions {
     // Subscribe first, load second: nothing that happens in between can be missed.
     stream = client.openStream({
       onEvent: (event) => {
+        if (event.type === 'history.updated') {
+          set({ history: event.data as HistoryImport })
+          return
+        }
         if (event.type === 'hello') {
           if ((event.data as { resync?: boolean }).resync) void get().loadAll()
           return

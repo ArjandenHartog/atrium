@@ -260,18 +260,13 @@ export function createConversationActions(set: Set, get: Get): ConversationActio
           problem = error
         }
       }
-      if (added > 0) {
-        set((s) => {
-          const meta = s.timelines[key]
-          return meta ? { timelines: { ...s.timelines, [key]: { ...meta, hasMore: true } } } : s
-        })
-        await get().loadOlder(key)
-      } else if (problem) {
-        get().showToast(
-          problem instanceof Error ? problem.message : 'Could not get older messages',
-          { tone: 'error' },
-        )
-      }
+      // Also when nothing was added: the import in the background may have been here first.
+      set((s) => {
+        const meta = s.timelines[key]
+        return meta ? { timelines: { ...s.timelines, [key]: { ...meta, hasMore: true } } } : s
+      })
+      await get().loadOlder(key)
+      if (added === 0 && problem) throw problem
     },
 
     markConversationRead(key) {

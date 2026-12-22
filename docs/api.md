@@ -125,6 +125,10 @@ A step can also carry `error` (the network rejected the last answer, the same st
 | `POST /v1/chats/{id}/read` | optional `{receipt: false}` | The `Chat`. With `receipt: false` the other side is not told you read it. |
 | `POST /v1/chats/{id}/unread` | optional `{mirror: true}` | The `Chat`. |
 | `POST /v1/chats/{id}/history` | | `{added, more}`. Asks the network for one batch of messages from before the oldest one that is stored, and waits for it (up to 45 seconds: WhatsApp asks the phone). `more` is `false` when the network has nothing older. |
+| `GET /v1/history` | | `HistoryImport`: `{state, chats, done, messages, chat?}`, how far the import of all older messages is. `state` is `idle`, `running`, `phone` (it does not answer), `offline` or `done`; `chats` and `done` count the chats, `messages` is what is here. Only for networks that keep older messages on the user's phone (WhatsApp). |
+| `POST /v1/history` | `{run}` | Starts or pauses it, and answers like `GET`. It goes on after a restart. While it runs, `history.updated` events carry the same object. |
+| `GET /v1/stats/chats?chat_id=…` | | `Stats` of one conversation; repeat `chat_id` for a person on more networks. |
+| `GET /v1/stats/years/{year}` | | `{year, years, all, people, groups, people_count, group_count}`: the `Stats` of a year on the computer's clock, or of everything for `0`, with the 25 people and 25 groups with the most messages. |
 | `POST /v1/chats/{id}/typing` | `{typing: bool}` | `204`. Does nothing when the network has no typing indicators. |
 | `PUT /v1/chats/{id}/labels` | `{labels: [label_id]}` | The `Chat`. Replaces the labels. |
 | `GET /v1/chats/{id}/receipts` | | List of `Receipt`: `{chat_id, person_id, name, avatar_url?, read_up_to, read_at?}`. How far each person has read, and when they read that message. |
@@ -284,6 +288,7 @@ The first frame is always `hello`:
 | `chat.updated` | the `Chat` |
 | `chats.updated` | `{chats: [Chat]}`, up to 500 chats changed together (batch patch) |
 | `chat.removed` | `{id}` |
+| `history.updated` | the `HistoryImport`, at most every two seconds while an import runs. |
 | `message.upserted` | the `Message`. New, changed (edit, reaction, status, vote, deletion). Replace by `id` or `client_txn_id`. |
 | `typing` | `{chat_id, sender_name, typing}` |
 | `receipt` | the `Receipt` |

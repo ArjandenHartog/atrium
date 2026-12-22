@@ -42,6 +42,7 @@ export const useStore = create<AppState>()((set, get) => {
     drafts: loadDrafts(),
     statusSeen: loadStatusSeen(),
     statusBusy: false,
+    history: null,
     held: {},
     lightbox: null,
     toast: null,

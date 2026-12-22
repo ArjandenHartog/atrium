@@ -1,5 +1,6 @@
 import type { ThemeMode } from '@shared/ipc'
 import type {
+  HistoryImport,
   Attachment,
   Chat,
   ChatPatch,
@@ -20,7 +21,7 @@ import type { ChatPrefs, Draft, Prefs } from '@/lib/prefs'
 import type { DataState } from './reducers'
 
 export type CoreUiStatus = 'connecting' | 'ready' | 'restarting' | 'failed'
-export type View = 'inbox' | 'status' | 'add-account' | 'settings'
+export type View = 'inbox' | 'status' | 'stats' | 'add-account' | 'settings'
 export type SettingsSection =
   | 'accounts'
   | 'sync'
@@ -138,6 +139,8 @@ export interface UiState {
   statusSeen: Record<string, number>
   /** New stories are being fetched. */
   statusBusy: boolean
+  /** The import of all older messages; null until someone looks at it. */
+  history: HistoryImport | null
   /** Messages that can still be taken back, with the time they go out. */
   held: Record<string, number>
   lightbox: Lightbox | null

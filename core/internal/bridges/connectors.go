@@ -31,8 +31,8 @@ import (
 func init() {
 	Register(Connector{
 		Network: "whatsapp",
-		Later:   true,
-		Flows:   []string{"qr", "phone"},
+		Later:   true, HistoryOnPhone: true,
+		Flows: []string{"qr", "phone"},
 		New: configured(func() bridgev2.NetworkConnector { return &whatsapp.WhatsAppConnector{} }, `
 os_name: Atrium
 browser_name: desktop
@@ -41,7 +41,7 @@ archive_tag: m.lowpriority
 extev_polls: true
 disable_view_once: true
 animated_sticker: {target: disable}
-history_sync: {dispatch_wait: 5s}
+history_sync: {dispatch_wait: 5s, backwards_on_demand: true}
 `),
 	})
 	Register(Connector{
