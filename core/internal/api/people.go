@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 	"strings"
+	"unicode/utf8"
 )
 
 func (s *Server) members(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -54,4 +55,17 @@ func (s *Server) startChat(w http.ResponseWriter, r *http.Request) (any, error) 
 		return nil, err
 	}
 	return s.Backend.StartChat(r.Context(), acc.ID, in.PersonID)
+}
+
+// searchPeople finds people by name beyond the address book, where the network can.
+func (s *Server) searchPeople(_ http.ResponseWriter, r *http.Request) (any, error) {
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if utf8.RuneCountInString(q) < 2 || len(q) > 200 {
+		return nil, badRequest("Type at least two letters of a name")
+	}
+	acc, err := s.Store.GetAccount(r.Context(), r.PathValue("id"))
+	if err != nil {
+		return nil, err
+	}
+	return s.Backend.SearchPeople(r.Context(), acc.ID, q)
 }

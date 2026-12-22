@@ -6,6 +6,7 @@ require (
 	github.com/coder/websocket v1.8.17
 	github.com/rs/zerolog v1.35.1
 	go.mau.fi/mautrix-bluesky v0.2510.1-0.20261205211552-36d9fa307712
+	go.mau.fi/mautrix-discord v0.7.6-0.20261221152802-c991b1613ccf
 	go.mau.fi/mautrix-gmessages v0.2612.1-0.20261221174326-411742a71d5b
 	go.mau.fi/mautrix-linkedin v0.2611.1-0.20261217115317-af8c95113aed
 	go.mau.fi/mautrix-meta v0.2612.1-0.20261221142817-ab7fa74e0a34
@@ -36,6 +37,7 @@ require (
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/bluesky-social/indigo v0.0.0-20260415173638-b5f5bed0bd3c // indirect
 	github.com/bwesterb/go-ristretto v1.2.4 // indirect
+	github.com/bwmarrin/discordgo v0.27.0 // indirect
 	github.com/bytemare/cryptotools v0.0.0-20210309005813-f9985b05742f // indirect
 	github.com/bytemare/opaque v0.0.0-20210310201842-16a10d180656 // indirect
 	github.com/bytemare/voprf v0.0.0-20210221170502-f0af88d24d16 // indirect
@@ -70,7 +72,7 @@ require (
 	github.com/hashicorp/golang-lru v1.0.2 // indirect
 	github.com/hashicorp/golang-lru/v2 v2.0.7 // indirect
 	github.com/icholy/digest v1.2.0 // indirect
-	github.com/imroc/req/v3 v3.56.0 // indirect
+	github.com/imroc/req/v3 v3.57.0 // indirect
 	github.com/ipfs/bbloom v0.0.4 // indirect
 	github.com/ipfs/go-block-format v0.2.0 // indirect
 	github.com/ipfs/go-cid v0.4.1 // indirect
@@ -167,3 +169,5 @@ replace go.mau.fi/webp => ./third_party/webp
 replace github.com/imroc/req/v3 => github.com/beeper/req/v3 v3.0.0-20261112020631-42bebc180e13
 
 replace github.com/slack-go/slack => github.com/beeper/slackgo v0.0.0-20261209105413-d53e399e6cfb
+
+replace github.com/bwmarrin/discordgo => github.com/beeper/discordgo v0.0.0-20261216173012-75b24a1534b1

@@ -158,7 +158,7 @@ function Notices({ accountId }: { accountId?: string }) {
   const online = useOnline()
   const account = useStore((s) => (accountId ? s.accounts[accountId] : undefined))
   const networks = useStore((s) => s.networks)
-  const { reconnectAccount, setView, showToast } = useStore.getState()
+  const { reconnectAccount, showToast } = useStore.getState()
   const level = account ? accountLevel(account) : 'ok'
   const signIn = account?.state === 'bad_credentials' || account?.state === 'logged_out'
 
@@ -181,7 +181,7 @@ function Notices({ accountId }: { accountId?: string }) {
               className="link-btn"
               onClick={() =>
                 signIn
-                  ? setView('add-account')
+                  ? useStore.getState().signIn(account.network)
                   : void reconnectAccount(account.id).catch(() =>
                       showToast('Could not reconnect', { tone: 'error' }),
                     )

@@ -156,6 +156,29 @@ export function openLoginWindow(
     return result
   }
 
+  /**
+   * The script of the network may wait inside the page until there is something to give (Discord:
+   * until the sign-in or the captcha is done). It runs once per page then: starting it again on
+   * every poll would draw the captcha over and over. A navigation throws a waiting script away.
+   */
+  let waiting: { page: number; answer: Promise<unknown> } | null = null
+  async function extract(code: string): Promise<unknown> {
+    if (waiting?.page !== navigations) {
+      const page = navigations
+      const answer = runChecked(code)
+      waiting = { page, answer }
+      const release = (): void => {
+        if (waiting?.answer === answer) waiting = null
+      }
+      void answer.then(release, release)
+    }
+    const { answer } = waiting ?? { answer: null }
+    return Promise.race([
+      answer,
+      new Promise((resolve) => setTimeout(() => resolve(null), POLL_MS / 2)),
+    ])
+  }
+
   async function collect(): Promise<Record<string, string> | null> {
     const values: Record<string, string> = { ...captured }
     const currentUrl = win.webContents.getURL()
@@ -177,7 +200,7 @@ export function openLoginWindow(
       values[field.id] = fromParam ?? currentUrl
     }
     if (params.extractJs && onAllowedPage) {
-      const extracted = await runChecked(params.extractJs)
+      const extracted = await extract(params.extractJs)
       if (extracted && typeof extracted === 'object') {
         for (const [key, value] of Object.entries(extracted)) {
           if (typeof value === 'string') values[key] = value

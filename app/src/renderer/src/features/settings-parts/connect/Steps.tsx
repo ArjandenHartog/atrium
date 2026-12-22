@@ -3,6 +3,7 @@ import QRCode from 'qrcode'
 import { useEffect, useMemo, useState } from 'react'
 import type { LoginField, LoginStep } from '@/api/types'
 import { useStore } from '@/store'
+import { hasSpaces } from '../../dialogs/SpacesDialog'
 
 export function Problem({ text, children }: { text: string; children?: React.ReactNode }) {
   return (
@@ -366,6 +367,18 @@ export function Done({ accountId, name }: { accountId?: string; name: string }) 
         <button className="btn primary" autoFocus onClick={() => void finishLogin()}>
           Open inbox
         </button>
+        {account && hasSpaces(account.network) && (
+          <button
+            className="btn"
+            onClick={() =>
+              void finishLogin().then(() =>
+                useStore.getState().openDialog({ type: 'spaces', accountId: account.id }),
+              )
+            }
+          >
+            Choose servers
+          </button>
+        )}
         <button
           className="btn"
           onClick={() => void finishLogin().then(() => setView('add-account'))}

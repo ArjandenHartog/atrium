@@ -173,6 +173,7 @@ func (m *Manager) Start(ctx context.Context) error {
 		}(c)
 	}
 	wg.Wait()
+	go m.watchSleep(ctx)
 	return nil
 }
 

@@ -128,6 +128,8 @@ func TestMigrationKeepsRowsAndRefusesANewerDatabase(t *testing.T) {
 		`INSERT INTO accounts (id, network, display_name, created_at) VALUES ('a1', 'signal', 'Old name', 1)`,
 		`INSERT INTO chats (id, room_id, account_id, title) VALUES ('c1', '!r:x', 'a1', 'Old chat')`,
 		`INSERT INTO messages (id, chat_id, ts, text) VALUES ('m1', 'c1', 5, 'hello from before')`,
+		`INSERT INTO messages (id, chat_id, ts, kind, text) VALUES ('m2', 'c1', 6, 'notice', 'You received a view once message. For added privacy, you can only open it on the WhatsApp app.')`,
+		`INSERT INTO messages (id, chat_id, ts, text) VALUES ('m3', 'c1', 7, 'You received a view once message, I think')`,
 	} {
 		if _, err = old.Exec(q); err != nil {
 			t.Fatalf("%s: %v", q, err)
@@ -141,12 +143,19 @@ func TestMigrationKeepsRowsAndRefusesANewerDatabase(t *testing.T) {
 	st.bg.Wait()
 	var title, text, custom string
 	var readOnly int
-	if err = st.r.QueryRowContext(ctx, `SELECT c.title, c.read_only, m.text, a.custom_name FROM chats c JOIN messages m ON m.chat_id = c.id JOIN accounts a ON a.id = c.account_id WHERE c.id = 'c1'`).
+	if err = st.r.QueryRowContext(ctx, `SELECT c.title, c.read_only, m.text, a.custom_name FROM chats c JOIN messages m ON m.chat_id = c.id JOIN accounts a ON a.id = c.account_id WHERE m.id = 'm1'`).
 		Scan(&title, &readOnly, &text, &custom); err != nil {
 		t.Fatalf("rows after the upgrade: %v", err)
 	}
 	if title != "Old chat" || text != "hello from before" || readOnly != 0 || custom != "" {
 		t.Errorf("rows changed by the upgrade: %q %q %d %q", title, text, readOnly, custom)
+	}
+	// The long view-once notice became a kind of its own; the same words from a person did not.
+	for id, want := range map[string]string{"m2": "view_once View-once message", "m3": "text You received a view once message, I think"} {
+		var got string
+		if err = st.r.QueryRowContext(ctx, `SELECT kind || ' ' || text FROM messages WHERE id = ?`, id).Scan(&got); err != nil || got != want {
+			t.Errorf("%s: got %q, want %q (%v)", id, got, want, err)
+		}
 	}
 	_ = st.Close()
 

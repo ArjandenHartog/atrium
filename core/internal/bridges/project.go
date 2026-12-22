@@ -82,6 +82,9 @@ func (mx *localMX) project(ctx context.Context, sender *intent, roomID id.RoomID
 			switch mc.MsgType {
 			case event.MsgNotice:
 				n.Kind = "notice"
+				if isViewOnceNotice(mc.Body) {
+					n.Kind, n.Text, n.HTML = model.KindViewOnce, model.ViewOnceText, ""
+				}
 			case event.MsgEmote:
 				n.Text = capText("* " + senderName + " " + mc.Body)
 			case event.MsgImage, event.MsgVideo, event.MsgAudio, event.MsgFile:
@@ -199,6 +202,16 @@ func (mx *localMX) ghostNameByMXID(ctx context.Context, userID id.UserID) string
 		return ghost.Name
 	}
 	return ""
+}
+
+// isViewOnceNotice recognises what the connectors write in place of a photo, video or voice
+// message that can be opened once. Its content stays on the phone: the networks do not send it
+// to linked devices, and where one does, disable_view_once in connectors.go leaves it out.
+// Only a connector writes notices, so nobody can fake one by typing the same words.
+func isViewOnceNotice(body string) bool {
+	return strings.HasPrefix(body, "You received a view once message") ||
+		strings.HasPrefix(body, "You sent a view once message") ||
+		(strings.HasPrefix(body, "This ") && (strings.Contains(body, " can only be viewed once.") || strings.Contains(body, " can only be replayed once.")))
 }
 
 // reparse reads an event into another type. Connectors put polls in the

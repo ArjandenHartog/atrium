@@ -104,7 +104,10 @@ A step can also carry `error` (the network rejected the last answer, the same st
 | --- | --- | --- |
 | `GET /v1/accounts/{id}/people` | | List of `Person`: `{id, name, handle?, avatar_url?, contact_id?, chat_id?, admin?, is_me?}`. People this account knows. |
 | `POST /v1/accounts/{id}/people/find` | `{identifier}` | One `Person`. `identifier` is a phone number, username or email address, 1 to 200 characters. `404` when nobody is found. |
+| `GET /v1/accounts/{id}/people/search` | query `q`, at least two letters | List of `Person` found by name on the network itself, beyond the address book. Empty on a network that cannot search. |
 | `POST /v1/accounts/{id}/chats` | `{person_id}` | The `Chat` (existing or new) with that person. |
+| `GET /v1/accounts/{id}/spaces` | | List of `Space`: `{id, name, on}`. Places with many chats, such as Discord servers. Empty on a network without them. |
+| `PUT /v1/accounts/{id}/spaces/{space}` | `{on: bool}` | The new list. Brings the chats of a place in (they follow in the background, under low priority) or removes them here. Nothing changes on the network. |
 | `GET /v1/accounts/{id}/groups` | | List of `GroupSpec`: `{type, name_needed, name_used, min_people, max_people?}`. The kinds of group this network lets you create. |
 | `POST /v1/accounts/{id}/groups` | `{type, name?, people: [person_id]}` | The new `Chat`. |
 
@@ -115,10 +118,11 @@ A step can also carry `error` (the network rejected the last answer, the same st
 | Route | Body | Answer |
 | --- | --- | --- |
 | `GET /v1/chats/{id}` | | The `Chat`. |
-| `PATCH /v1/chats/{id}` | Any of `archived`, `pinned`, `low_priority`, `mentions_only` (booleans), `muted_until`, `snoozed_until` (ms, `-1` mutes for ever, `null` clears) and `custom_title` (at most 100 characters, empty clears). Unknown fields are refused. | The `Chat`. |
-| `PATCH /v1/chats` | `{ids, patch}`: up to 5,000 chat IDs and a patch with the same fields as above. | `{results: [{id, ok, error?}]}`. All chats are changed in one transaction, a chat that does not exist gets `error: "not_found"`. The change goes out as `chats.updated` events (500 chats each), not one event per chat. Local state only; nothing is sent to a network. |
+| `PATCH /v1/chats/{id}` | Any of `archived`, `pinned`, `low_priority`, `mentions_only` (booleans), `muted_until`, `snoozed_until` (ms, `-1` mutes for ever, `null` clears) and `custom_title` (at most 100 characters, empty clears). Unknown fields are refused. With `mirror: true` a change of `pinned` or `muted_until` is repeated on the network, where it can be. | The `Chat`. |
+| `PATCH /v1/chats` | `{ids, patch}`: up to 5,000 chat IDs and a patch with the same fields as above. | `{results: [{id, ok, error?}]}`. All chats are changed in one transaction, a chat that does not exist gets `error: "not_found"`. The change goes out as `chats.updated` events (500 chats each), not one event per chat. Local state only, unless the patch has `mirror: true` and there are at most 20 chats. |
 | `POST /v1/chats/{id}/read` | optional `{receipt: false}` | The `Chat`. With `receipt: false` the other side is not told you read it. |
-| `POST /v1/chats/{id}/unread` | | The `Chat`. |
+| `POST /v1/chats/{id}/unread` | optional `{mirror: true}` | The `Chat`. |
+| `POST /v1/chats/{id}/history` | | `{added, more}`. Asks the network for one batch of messages from before the oldest one that is stored, and waits for it (up to 45 seconds: WhatsApp asks the phone). `more` is `false` when the network has nothing older. |
 | `POST /v1/chats/{id}/typing` | `{typing: bool}` | `204`. Does nothing when the network has no typing indicators. |
 | `PUT /v1/chats/{id}/labels` | `{labels: [label_id]}` | The `Chat`. Replaces the labels. |
 | `GET /v1/chats/{id}/receipts` | | List of `Receipt`: `{chat_id, person_id, name, avatar_url?, read_up_to}`. How far each person has read. |
@@ -142,6 +146,7 @@ The `export` route writes headers first. If it fails halfway the connection is a
 - `Chat.read_only` is `true` when the user may not write there (a channel, or an announcement group where only admins post). Sending answers `400`; the composer should show one line instead. `capabilities.react` is `false` when reactions are closed too.
 - `Message.forwarded` is `{from?}` for a forwarded message; `from` is the original sender or chat when the network tells it. `text` holds the forwarded text only.
 - `Message.contacts` is a list of shared contact cards `{name, org?, phones: [{number, label?, digits}], emails?}` and the message has `kind: "contact"`. To start a chat with a number use `POST /v1/accounts/{id}/people/find` with the number, then `POST /v1/accounts/{id}/chats`.
+- `kind: "view_once"` is a photo, video or voice message that opens once. Networks do not send its content to linked devices, and Atrium does not keep it: the message only says that it is there.
 - `GroupSpec.avatar_used` says whether the network takes a photo when a group is created; set it afterwards with `PUT /v1/chats/{id}/avatar`.
 
 ### Sending
@@ -178,7 +183,7 @@ All send routes return the new `Message`, first with `status: "pending"`. The fi
 | `DELETE /v1/messages/{id}/bookmark` | | The `Message`, without it. |
 | `GET /v1/bookmarks` | | List of bookmarked `Message`. |
 
-A `Message` has `id`, `chat_id`, `account_id`, `network`, `sender: {id, name, is_me, avatar_url?}`, `timestamp`, `kind` (`text`, `media`, `poll`, `location`, `notice` or `system`), `text`, `html?`, `attachments`, `reply_to?`, `reactions`, `edited_at?`, `deleted?`, `status` (`pending`, `sent`, `delivered`, `read` or `failed`), `error?`, `client_txn_id?`, `poll?`, `location?`, `previews?`, `thread_root?`, `thread_count?` and `bookmarked_at?`. Search and bookmark results also carry `chat_title`.
+A `Message` has `id`, `chat_id`, `account_id`, `network`, `sender: {id, name, is_me, avatar_url?}`, `timestamp`, `kind` (`text`, `media`, `poll`, `location`, `contact`, `view_once`, `notice` or `system`), `text`, `html?`, `attachments`, `reply_to?`, `reactions`, `edited_at?`, `deleted?`, `status` (`pending`, `sent`, `delivered`, `read` or `failed`), `error?`, `client_txn_id?`, `poll?`, `location?`, `previews?`, `thread_root?`, `thread_count?` and `bookmarked_at?`. Search and bookmark results also carry `chat_title`.
 
 An `Attachment` is `{id, kind: "image" | "video" | "audio" | "file" | "sticker", mime, name, size?, width?, height?, duration_ms?, voice?, waveform?, url, state?, retry_ref?}`. `state` is left out for a stored file. `"too_large"` and `"low_disk"` say that a received file was not downloaded (`id` and `url` are then empty); `retry_ref` is set for `low_disk` and goes to `POST /v1/messages/{id}/retry-media`.
 

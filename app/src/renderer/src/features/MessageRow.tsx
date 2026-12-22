@@ -23,6 +23,7 @@ import { fullDate } from './thread-parts/format'
 import { isSettled, MessageMenu, type MenuMode, type MenuState } from './thread-parts/MessageMenu'
 import { PollView } from './thread-parts/PollView'
 import { FailedLine, MetaLine } from './thread-parts/Status'
+import { isViewOnce, ViewOnceCard } from './thread-parts/ViewOnce'
 
 export interface MessageRowProps {
   message: Message
@@ -76,6 +77,7 @@ export const MessageRow = memo(function MessageRow(props: MessageRowProps) {
   const hasPoll = !!m.poll
   const hideText =
     hasPoll ||
+    isViewOnce(m) ||
     !!m.contacts?.length ||
     (!!m.location && (m.text === '' || m.text === m.location.name || /^https?:\/\//.test(m.text)))
   const showBubble = m.deleted || (m.text !== '' && !hideText)
@@ -173,6 +175,7 @@ export const MessageRow = memo(function MessageRow(props: MessageRowProps) {
             <ForwardedLabel message={m} />
             {!m.deleted && <AttachmentList message={m} />}
             <ContactCards message={m} />
+            <ViewOnceCard message={m} />
             {!m.deleted && m.location && <LocationCard location={m.location} />}
             {!m.deleted && m.poll && <PollView message={m} />}
             {showBubble && (

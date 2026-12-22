@@ -1,0 +1,65 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { AtriumClient } from '@/api/client'
+import { setClient } from '@/api/session'
+import { chat, message } from '@/testing/fixtures'
+import { createConversationActions } from './conversations'
+import { emptyData } from './reducers'
+import type { Get, Set } from './slice'
+import type { AppState } from './types'
+
+const key = 'chat:c1'
+let state: AppState
+let actions: ReturnType<typeof createConversationActions>
+let client: { loadHistory: ReturnType<typeof vi.fn>; messages: ReturnType<typeof vi.fn> }
+
+beforeEach(() => {
+  state = {
+    ...emptyData,
+    chats: { c1: chat('c1') },
+    messages: { c1: [message('m9', { timestamp: 900 })] },
+    timelines: { [key]: { status: 'ready', hasMore: false, loadingMore: false } },
+    historyEnd: {},
+    showToast: vi.fn(),
+  } as unknown as AppState
+  client = {
+    loadHistory: vi.fn(async () => ({ added: 1, more: true })),
+    messages: vi.fn(async () => ({
+      messages: [message('m1', { timestamp: 100 })],
+      has_more: false,
+    })),
+  }
+  setClient(client as unknown as AtriumClient)
+  const set: Set = (partial) => {
+    const next = typeof partial === 'function' ? partial(state) : partial
+    state = { ...state, ...next }
+  }
+  const get: Get = () => state
+  actions = createConversationActions(set, get)
+  state = { ...state, ...actions }
+})
+
+describe('loadHistory', () => {
+  it('shows what the network sent and can ask again', async () => {
+    await actions.loadHistory(key)
+    expect(state.messages.c1?.map((m) => m.id)).toEqual(['m1', 'm9'])
+    expect(state.historyEnd).toEqual({})
+  })
+
+  it('remembers the end and does not ask the network again', async () => {
+    client.loadHistory.mockResolvedValue({ added: 0, more: false })
+    await actions.loadHistory(key)
+    await actions.loadHistory(key)
+    expect(state.historyEnd).toEqual({ c1: true })
+    expect(client.loadHistory).toHaveBeenCalledTimes(1)
+    expect(client.messages).not.toHaveBeenCalled()
+  })
+
+  it('says why it did not work', async () => {
+    client.loadHistory.mockRejectedValue(new Error('This account is not connected right now'))
+    await actions.loadHistory(key)
+    expect(state.showToast).toHaveBeenCalledWith('This account is not connected right now', {
+      tone: 'error',
+    })
+    expect(state.historyEnd).toEqual({})
+  })
+})

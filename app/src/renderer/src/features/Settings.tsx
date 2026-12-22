@@ -60,6 +60,12 @@ const INDEX: SettingEntry[] = [
     words: 'account other computer settings labels recovery key backup',
   },
   {
+    id: 'mirror',
+    section: 'accounts',
+    title: 'Repeat pin, mute and unread on the network',
+    words: 'sync phone whatsapp pin mute',
+  },
+  {
     id: 'hide-receipts',
     section: 'privacy',
     title: 'Hide read receipts',

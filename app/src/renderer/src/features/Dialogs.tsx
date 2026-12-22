@@ -10,6 +10,7 @@ import {
 import { ConfirmDialog, LocationDialog, PollDialog, SummaryDialog } from './dialogs/ContentDialogs'
 import { LabelDialog, LabelsDialog } from './dialogs/LabelDialogs'
 import { BookmarksDialog, EditsDialog, RemindersDialog } from './dialogs/ListDialogs'
+import { SpacesDialog } from './dialogs/SpacesDialog'
 import { RemindDialog, RescheduleDialog, ScheduleDialog, SnoozeDialog } from './dialogs/TimeDialogs'
 
 /** The one dialog that is open, if any. Other areas open these with `openDialog({ type })`. */
@@ -58,6 +59,8 @@ export function Dialogs() {
       return <LabelsDialog chatKey={dialog.key} />
     case 'label':
       return <LabelDialog label={dialog.label} />
+    case 'spaces':
+      return <SpacesDialog accountId={dialog.accountId} />
     case 'summary':
       return <SummaryDialog chatKey={dialog.key} />
     case 'confirm':

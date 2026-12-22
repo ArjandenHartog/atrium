@@ -44,6 +44,7 @@ type line struct {
 	failed             bool                // the network refused it
 	fwd                string              // name of who it was forwarded from
 	contact            *model.ContactCard  // a shared contact
+	once               bool                // can be opened once, on the phone
 }
 
 type chat struct {
@@ -95,6 +96,7 @@ var accounts = []struct{ network, name, handle, state, msg string }{
 	{"signal", "Alex Morgan", "+31 6 5550 0100", model.StateConnected, ""},
 	{"telegram", "Alex Morgan", "@alex_example", model.StateConnected, ""},
 	{"slack", "Northwind workspace", "alex@northwind.example", model.StateConnected, ""},
+	{"discord", "alexm", "alexm", model.StateConnected, ""},
 	{"linkedin", "Alex Morgan", "alex@example.com", model.StateTransientDisconnect, "No answer from LinkedIn. Atrium keeps trying."},
 }
 
@@ -107,6 +109,7 @@ var people = map[string][]person{
 	"telegram":  {{"tg-sanne", "Sanne Verhoef", "@sannev"}, {"tg-jonas", "Jonas Lind", "@jlind"}},
 	"signal":    {{"sg-emma", "Emma Clarke", "+44 7700 900142"}, {"sg-ravi", "Ravi Patel", "+44 7700 900177"}},
 	"slack":     {{"sl-priya", "Priya Shah", "priya"}, {"sl-ben", "Ben Okafor", "ben"}},
+	"discord":   {{"dc-kai", "Kai", "kai.codes"}, {"dc-mo", "Mo", "mo_draws"}},
 	"linkedin":  {{"li-marta", "Marta Kowalska", "marta-kowalska"}},
 }
 
@@ -164,6 +167,8 @@ var chats = []chat{
 	{network: "whatsapp", kind: "dm", other: "wa-mum", lines: []line{
 		{ago: 1*day + 2*hr, from: "wa-mum", text: "Dinner on Wednesday? Your sister is coming too"},
 		{ago: 1*day + 1*hr, text: "Lovely, I'll bring dessert"},
+		{ago: 1*day + 55*min, from: "wa-mum", once: true},
+		{ago: 1*day + 52*min, once: true},
 		{ago: 1*day + 50*min, from: "wa-mum", text: "😘"},
 	}},
 	{network: "linkedin", kind: "dm", other: "li-marta", lines: []line{
@@ -208,6 +213,14 @@ var chats = []chat{
 		{ago: 6 * day, from: "wa-lisa", text: "Invoice 2041 is paid."},
 		{ago: 6*day - 5*min, text: "Thank you, Lisa."},
 	}},
+	{network: "discord", kind: "dm", other: "dc-kai", lines: []line{
+		{ago: 31 * hr, from: "dc-kai", text: "Want to join the jam this weekend? Theme drops on Friday"},
+		{ago: 30 * hr, text: "Yes! I'll do the sound again"},
+	}},
+	{network: "discord", kind: "group", title: "#general · Indie game jam", unread: 2, low: true, lines: []line{
+		{ago: 9 * hr, from: "dc-mo", text: "Sign-ups are open until Thursday"},
+		{ago: 8 * hr, from: "dc-kai", text: "Team of three over here, looking for an artist"},
+	}},
 	{network: "signal", kind: "group", title: "Book club", snooze: 20 * hr, lines: []line{
 		{ago: 5 * day, from: "sg-ravi", text: "Next up: something short, we never finish the long ones"},
 		{ago: 5*day - 1*hr, from: "sg-emma", text: "Voting closes on Friday"},
@@ -223,13 +236,16 @@ type Sim struct {
 	ctx   context.Context
 	// groups holds the members of groups that were changed, per chat ID.
 	groups sync.Map
+	// history counts per chat ID how often older messages were asked for.
+	history sync.Map
+	spaces  *demoSpaces
 }
 
 func accountID(network string) string { return "a-demo-" + network }
 
 // New seeds the store and returns the simulator. ctx bounds its timers.
 func New(ctx context.Context, st *store.Store, md *media.Store) (*Sim, error) {
-	s := &Sim{store: st, media: md, ctx: ctx}
+	s := &Sim{store: st, media: md, ctx: ctx, spaces: newSpaces()}
 	faces := map[string]string{}
 	for name := range looks {
 		id, err := s.portrait(ctx, name)
@@ -360,6 +376,8 @@ func (s *Sim) seedChat(ctx context.Context, i int, c chat, names map[string]stri
 			n.SetContacts([]model.ContactCard{*l.contact})
 		}
 		switch {
+		case l.once:
+			n.Kind, n.Text = model.KindViewOnce, model.ViewOnceText
 		case l.photo:
 			n.Kind = "media"
 			n.Attachments, err = s.photo(ctx)

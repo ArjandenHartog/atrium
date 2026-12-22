@@ -23,6 +23,7 @@ import type {
   Scheduled,
   SearchResult,
   SendMessageBody,
+  Space,
   Storage,
   SyncApproval,
   SyncCredentials,
@@ -117,6 +118,11 @@ export function createHttpClient({ baseUrl, token, mediaToken }: CoreConnection)
     accountPeople: (id: string) => get<Person[]>(account(id, '/people')),
     findPerson: (id: string, identifier: string) =>
       post<Person>(account(id, '/people/find'), { identifier }),
+    /** People beyond the address book, by name. Empty where the network cannot search. */
+    searchPeople: (id: string, q: string) => get<Person[]>(account(id, '/people/search'), { q }),
+    spaces: (id: string) => get<Space[]>(account(id, '/spaces')),
+    setSpace: (id: string, spaceId: string, on: boolean) =>
+      put<Space[]>(account(id, `/spaces/${enc(spaceId)}`), { on }),
     startChat: (id: string, personId: string) =>
       post<Chat>(account(id, '/chats'), { person_id: personId }),
     groupSpecs: (id: string) => get<GroupSpec[]>(account(id, '/groups')),
@@ -139,16 +145,20 @@ export function createHttpClient({ baseUrl, token, mediaToken }: CoreConnection)
 
     chats: (query: { filter: ChatFilter; cursor?: string; limit?: number }) =>
       get<{ chats: Chat[]; next_cursor?: string }>('/v1/chats', { ...query }),
-    patchChat: (id: string, body: ChatPatch) => patch<Chat>(chat(id), body),
+    /** `mirror` repeats a pin or mute on the network itself. */
+    patchChat: (id: string, body: ChatPatch, mirror = false) =>
+      patch<Chat>(chat(id), mirror ? { ...body, mirror } : body),
     /** One patch for up to 5,000 chats in one request; the answer says which ones worked. */
-    patchChats: (ids: string[], body: ChatPatch) =>
+    patchChats: (ids: string[], body: ChatPatch, mirror = false) =>
       patch<{ results: { id: string; ok: boolean; error?: string }[] }>('/v1/chats', {
         ids,
-        patch: body,
+        patch: mirror ? { ...body, mirror } : body,
       }),
     /** `receipt: false` reads without telling the other side. */
     markRead: (id: string, receipt: boolean) => post<Chat>(chat(id, '/read'), { receipt }),
-    markUnread: (id: string) => post<Chat>(chat(id, '/unread')),
+    markUnread: (id: string, mirror = false) => post<Chat>(chat(id, '/unread'), { mirror }),
+    /** Asks the network for messages from before the oldest one here. Can take a while. */
+    loadHistory: (id: string) => post<{ added: number; more: boolean }>(chat(id, '/history')),
     setTyping: (id: string, typing: boolean) => post<void>(chat(id, '/typing'), { typing }),
     members: (id: string) => get<Person[]>(chat(id, '/members')),
     addMember: (id: string, personId: string) =>

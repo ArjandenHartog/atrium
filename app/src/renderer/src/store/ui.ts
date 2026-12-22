@@ -8,6 +8,7 @@ import type { Actions } from './types'
 type UiActions = Pick<
   Actions,
   | 'setView'
+  | 'signIn'
   | 'openSettings'
   | 'setTab'
   | 'setNetworkFilter'
@@ -41,7 +42,8 @@ let toastId = 0
 
 export function createUiActions(set: Set, get: Get): UiActions {
   return {
-    setView: (view) => set({ view }),
+    setView: (view) => set({ view, signInTo: null }),
+    signIn: (network) => set({ view: 'add-account', signInTo: network }),
     openSettings: (section) =>
       set((s) => ({ view: 'settings', settingsSection: section ?? s.settingsSection })),
     setTab(tab) {

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -22,6 +23,7 @@ import (
 	"maunium.net/go/mautrix/id"
 
 	"github.com/IAMichan/atrium/core/internal/model"
+	"github.com/IAMichan/atrium/core/internal/networks"
 	"github.com/IAMichan/atrium/core/internal/store"
 )
 
@@ -46,6 +48,8 @@ type localMX struct {
 
 	bot *intent
 	me  *intent
+	// prov holds the extra routes of a connector, see spaces.go.
+	prov *provisioning
 
 	mu     sync.Mutex
 	rooms  map[id.RoomID]*room
@@ -91,6 +95,7 @@ func newLocalMX(m *Manager, network string) *localMX {
 		resolveCh: make(chan id.RoomID, 4096),
 		stopCh:    make(chan struct{}),
 	}
+	mx.prov = &provisioning{mx: mx, router: http.NewServeMux()}
 	mx.bot = &intent{mx: mx, mxid: botMXID, kind: kindBot}
 	mx.me = &intent{mx: mx, mxid: userMXID, kind: kindMe}
 	return mx
@@ -236,10 +241,7 @@ func (mx *localMX) SendBridgeStatus(ctx context.Context, st *status.BridgeState)
 	if st == nil || st.RemoteID == "" {
 		return nil
 	}
-	msg := st.Message
-	if msg == "" && st.Error != "" {
-		msg = string(st.Error)
-	}
+	msg := stateText(mx.network, st)
 	handle := st.RemoteProfile.Phone
 	if handle == "" {
 		handle = st.RemoteProfile.Username
@@ -264,6 +266,41 @@ func (mx *localMX) SendBridgeStatus(ctx context.Context, st *status.BridgeState)
 		StateMessage: &msg,
 	})
 	return err
+}
+
+// stateText says in words what is wrong with an account, or "" when nothing is. A connector may
+// only give a code such as "wa-keepalive-timeout", which means nothing to a person.
+func stateText(network string, st *status.BridgeState) string {
+	switch st.StateEvent {
+	case status.StateConnected, status.StateConnecting, status.StateStarting, status.StateBackfilling:
+		return st.Message
+	}
+	name := network
+	if n, ok := networks.Get(network); ok {
+		name = n.Name
+	}
+	msg := st.Message
+	if msg == "" || msg == string(st.Error) {
+		switch st.StateEvent {
+		case status.StateTransientDisconnect:
+			msg = "No answer from " + name + ". Atrium keeps trying."
+		case status.StateBadCredentials, status.StateLoggedOut:
+			if st.UserAction == status.UserActionOpenNative {
+				msg = name + " wants you to do something first."
+			} else {
+				msg = "Sign in to " + name + " again to go on. Your chats stay here."
+			}
+		default:
+			msg = "Something went wrong with " + name + "."
+			if st.Error != "" {
+				msg += " (" + string(st.Error) + ")"
+			}
+		}
+	}
+	if st.UserAction == status.UserActionOpenNative {
+		msg = strings.TrimSuffix(msg, ".") + ". Open " + name + " itself, then press Reconnect here."
+	}
+	return msg
 }
 
 func mapState(s status.BridgeStateEvent) string {
@@ -643,6 +680,9 @@ func (mx *localMX) resolve(roomID id.RoomID) bool {
 		meta.Kind = "space"
 	default:
 		meta.Kind = "group"
+		// A server can have dozens of channels: they start out under low priority, and the
+		// user brings the interesting ones to the inbox.
+		meta.StartLow = hasSpaces(mx.network) && portal.ParentKey.ID != ""
 	}
 	if _, err = mx.m.store.ResolveChat(ctx, string(roomID), meta); err != nil {
 		mx.log.Warn().Err(err).Stringer("room_id", roomID).Msg("Failed to resolve chat")

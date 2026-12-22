@@ -7,10 +7,12 @@ import { useNetwork } from '@/components/NetworkBadge'
 import { useNow } from '@/hooks/useNow'
 import { accountLevel, accountStatusText } from '@/lib/health'
 import { useStore } from '@/store'
-import { Group, Problem } from './kit'
+import { hasSpaces } from '../dialogs/SpacesDialog'
+import { Group, Problem, Switch } from './kit'
 
 export function AccountsSettings() {
   const accounts = useStore((s) => s.accounts)
+  const mirror = useStore((s) => s.prefs.mirror)
   const list = useMemo(
     () => Object.values(accounts).sort((a, b) => a.network.localeCompare(b.network)),
     [accounts],
@@ -28,6 +30,15 @@ export function AccountsSettings() {
         ) : (
           list.map((a) => <AccountRow key={a.id} account={a} />)
         )}
+      </Group>
+      <Group title="On the network itself">
+        <Switch
+          id="mirror"
+          title="Repeat pin, mute and unread on the network"
+          hint="What you pin, mute or mark as unread here also changes in the network’s own app, where it can. Archiving stays in Atrium."
+          checked={mirror}
+          onChange={(v) => useStore.getState().setPref('mirror', v)}
+        />
       </Group>
       <button
         className="btn"
@@ -141,12 +152,23 @@ function AccountRow({ account }: { account: Account }) {
         >
           <Pencil size={14} aria-hidden="true" />
         </button>
+        {hasSpaces(account.network) && level === 'ok' && (
+          <button
+            type="button"
+            className="btn"
+            onClick={() =>
+              useStore.getState().openDialog({ type: 'spaces', accountId: account.id })
+            }
+          >
+            Servers
+          </button>
+        )}
         {level === 'warn' &&
           (signedOut ? (
             <button
               type="button"
               className="btn"
-              onClick={() => useStore.getState().setView('add-account')}
+              onClick={() => useStore.getState().signIn(account.network)}
             >
               Sign in again
             </button>

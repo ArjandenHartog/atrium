@@ -11,7 +11,7 @@ This roadmap shows the direction, not promises. Dates are not fixed.
 
 ## Next
 
-- Signal and Discord connectors (listed as planned in the app).
+- Signal connector (listed as planned in the app). Discord is in, on a connector its authors still call work in progress.
 - Optional end-to-end encrypted sync between your own devices through a server you choose ([docs/sync.md](docs/sync.md)): harden it and document self-hosting.
 - Encrypted database at rest, with the key in the OS keychain.
 - Encrypted, user-controlled backups and restore.

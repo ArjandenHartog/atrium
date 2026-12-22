@@ -43,6 +43,29 @@ export function usePeople(accountId: string | null): PeopleState & { reload: () 
 }
 
 const SHOWN = 80
+const SEARCH_DELAY = 300
+
+/** People the network itself finds by name, beyond the address book. Quiet when it cannot. */
+function useRemotePeople(accountId: string, query: string): Person[] {
+  const [result, setResult] = useState<{ q: string; people: Person[] }>({ q: '', people: [] })
+  const q = query.trim()
+  useEffect(() => {
+    if (q.length < 2) return
+    let live = true
+    const timer = setTimeout(() => {
+      getClient()
+        .searchPeople(accountId, q)
+        .then((people) => live && setResult({ q, people }))
+        .catch(() => undefined)
+    }, SEARCH_DELAY)
+    return () => {
+      live = false
+      clearTimeout(timer)
+    }
+  }, [accountId, q])
+  return result.q === q ? result.people : NONE
+}
+const NONE: Person[] = []
 
 /** Something that can be looked up: a number, an @name or an address. */
 export function looksLikeIdentifier(text: string): boolean {
@@ -85,21 +108,27 @@ export function PersonPicker({
   })
   const [found, setFound] = useState<Person[]>([])
   const list = useRef<HTMLDivElement>(null)
+  const remote = useRemotePeople(accountId, query)
 
-  const all = useMemo(() => [...found, ...people.people], [found, people.people])
+  const all = useMemo(() => {
+    const seen = new Set<string>()
+    return [...found, ...people.people, ...remote].filter(
+      (p) => !seen.has(p.id) && !!seen.add(p.id),
+    )
+  }, [found, people.people, remote])
   const results = useMemo(() => {
     const q = query.trim()
     const digits = q.replace(/\D/g, '')
     return all.filter((p) => {
       if (p.is_me || exclude?.has(p.id)) return false
-      if (!q) return true
+      if (!q || remote.includes(p)) return true
       return (
         matches(q, p.name) ||
         matches(q, p.handle ?? '') ||
         (digits.length >= 4 && (p.handle ?? '').replace(/\D/g, '').includes(digits))
       )
     })
-  }, [all, query, exclude])
+  }, [all, query, exclude, remote])
 
   const canLookup = looksLikeIdentifier(query) && results.length === 0
   const shown = results.slice(0, SHOWN)

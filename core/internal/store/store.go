@@ -386,6 +386,14 @@ ALTER TABLE accounts ADD COLUMN custom_name TEXT NOT NULL DEFAULT '';
 	`
 CREATE INDEX IF NOT EXISTS identities_contact ON identities(contact_id);
 `,
+	// View-once messages were stored as a long notice; they are a kind of their own now.
+	// The search index finds them, so this is quick on a large database too.
+	`
+UPDATE messages SET kind = 'view_once', text = 'View-once message', html = ''
+WHERE rowid IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH '"a view once message"')
+	AND kind = 'notice'
+	AND (text LIKE 'You received a view once message%' OR text LIKE 'You sent a view once message%');
+`,
 }
 
 func migrate(ctx context.Context, db *sql.DB) error {

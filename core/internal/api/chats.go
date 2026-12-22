@@ -68,16 +68,39 @@ func (s *Server) patchChat(w http.ResponseWriter, r *http.Request) (any, error) 
 	if err := decode(w, r, &raw); err != nil {
 		return nil, err
 	}
+	mirror, err := takeMirror(raw)
+	if err != nil {
+		return nil, err
+	}
 	p, err := parseChatPatch(raw)
 	if err != nil {
 		return nil, err
 	}
-	return s.Store.PatchChat(r.Context(), r.PathValue("id"), p)
+	chat, err := s.Store.PatchChat(r.Context(), r.PathValue("id"), p)
+	if err == nil && mirror {
+		s.Backend.Mirror(r.Context(), chat, p, nil)
+	}
+	return chat, err
 }
+
+// takeMirror reads and removes "mirror": whether the network itself gets the change too.
+func takeMirror(raw map[string]json.RawMessage) (mirror bool, err error) {
+	if val, ok := raw["mirror"]; ok {
+		if json.Unmarshal(val, &mirror) != nil {
+			return false, badRequest("Invalid value for mirror")
+		}
+		delete(raw, "mirror")
+	}
+	return mirror, nil
+}
+
+// mirrorMax is how many chats of one batch are repeated on the networks: a sweep through the whole
+// inbox must not look like automation to them.
+const mirrorMax = 20
 
 // patchChats applies one patch to many chats in one transaction (PATCH /v1/chats). The answer has a
 // result per chat, so a client can roll back exactly the ones that failed. The patch only touches
-// local state; nothing here is sent to a network.
+// local state, unless it says "mirror" and is for a few chats (see mirrorMax).
 func (s *Server) patchChats(w http.ResponseWriter, r *http.Request) (any, error) {
 	var in struct {
 		IDs   []string                   `json:"ids"`
@@ -89,6 +112,10 @@ func (s *Server) patchChats(w http.ResponseWriter, r *http.Request) (any, error)
 	if len(in.IDs) == 0 || len(in.IDs) > 5000 {
 		return nil, badRequest("ids holds between 1 and 5000 chats")
 	}
+	mirror, err := takeMirror(in.Patch)
+	if err != nil {
+		return nil, err
+	}
 	p, err := parseChatPatch(in.Patch)
 	if err != nil {
 		return nil, err
@@ -96,6 +123,13 @@ func (s *Server) patchChats(w http.ResponseWriter, r *http.Request) (any, error)
 	results, err := s.Store.PatchChats(r.Context(), in.IDs, p)
 	if err != nil {
 		return nil, err
+	}
+	if mirror && len(in.IDs) <= mirrorMax {
+		for _, res := range results {
+			if chat, err := s.Store.GetChat(r.Context(), res.ID); err == nil && res.OK {
+				s.Backend.Mirror(r.Context(), chat, p, nil)
+			}
+		}
 	}
 	return map[string]any{"results": results}, nil
 }
@@ -164,8 +198,42 @@ func (s *Server) markRead(w http.ResponseWriter, r *http.Request) (any, error) {
 	return s.Store.MarkChatRead(r.Context(), chat.ID)
 }
 
-func (s *Server) markUnread(_ http.ResponseWriter, r *http.Request) (any, error) {
-	return s.Store.MarkChatUnread(r.Context(), r.PathValue("id"))
+func (s *Server) markUnread(w http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct {
+		Mirror bool `json:"mirror"`
+	}
+	if r.ContentLength != 0 {
+		if err := decode(w, r, &in); err != nil {
+			return nil, err
+		}
+	}
+	chat, err := s.Store.MarkChatUnread(r.Context(), r.PathValue("id"))
+	if err == nil && in.Mirror {
+		unread := true
+		s.Backend.Mirror(r.Context(), chat, store.ChatPatch{}, &unread)
+	}
+	return chat, err
+}
+
+// loadHistory asks the network for messages from before the oldest one that is stored.
+func (s *Server) loadHistory(_ http.ResponseWriter, r *http.Request) (any, error) {
+	chat, err := s.Store.GetChat(r.Context(), r.PathValue("id"))
+	if err != nil {
+		return nil, err
+	}
+	before, err := s.Store.CountMessages(r.Context(), chat.ID)
+	if err != nil {
+		return nil, err
+	}
+	more, err := s.Backend.LoadHistory(r.Context(), chat)
+	if err != nil {
+		return nil, err
+	}
+	after, err := s.Store.CountMessages(r.Context(), chat.ID)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"added": max(0, after-before), "more": more}, nil
 }
 
 func (s *Server) typing(w http.ResponseWriter, r *http.Request) (any, error) {

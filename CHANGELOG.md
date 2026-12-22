@@ -15,6 +15,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Tests for the shared app logic (Vitest) and the core (Go).
 - CI, release, CodeQL and Scorecard workflows, issue forms and a pull request template.
 
+- Discord: sign in with a QR code, the website, or email and password. Direct messages come in by themselves; you choose which servers do, and their channels start under Low priority.
+- "Get older messages" at the top of a chat asks the network for messages from before the first import.
+- A view-once message is a small card ("Open it on your phone") instead of a long grey line. Its content is never fetched or kept.
+- New chat finds people by name on networks that can search, not only in your address book.
+- Optional: repeat pin, mute and mark as unread on the network itself (Settings, Accounts).
+- After your computer slept, every account reconnects at once instead of when the network notices.
+
+### Changed
+
+- "Sign in again" opens the sign-in of that network, and an account that has a problem says what is wrong in words instead of a code.
+
 ### Fixed
+
+- Sign-in windows that wait for a captcha no longer draw it again every second.
 
 - Day labels after a system line in a chat, ordering of messages with the same timestamp, corrupted saved preferences crashing the app, and file names cut in the middle of an emoji.

@@ -42,6 +42,14 @@ type Backend interface {
 	Reconnect(ctx context.Context, accountID string) error
 	Logout(ctx context.Context, accountID string) error
 
+	// Spaces are places with many chats, such as Discord servers; the user picks which come in.
+	Spaces(ctx context.Context, accountID string) ([]model.Space, error)
+	SetSpace(ctx context.Context, accountID, spaceID string, on bool) error
+	// LoadHistory imports one more batch of older messages and reports whether there may be more.
+	LoadHistory(ctx context.Context, chat *model.Chat) (more bool, err error)
+	// Mirror repeats a pin, mute or unread mark on the network. It never fails.
+	Mirror(ctx context.Context, chat *model.Chat, p store.ChatPatch, unread *bool)
+
 	SendText(ctx context.Context, chat *model.Chat, out model.Outgoing) (*model.Message, error)
 	SendMedia(ctx context.Context, chat *model.Chat, up model.Upload, out model.Outgoing) (*model.Message, error)
 	SendLocation(ctx context.Context, chat *model.Chat, loc model.Location, out model.Outgoing) (*model.Message, error)
@@ -58,6 +66,7 @@ type Backend interface {
 	Members(ctx context.Context, chat *model.Chat) ([]model.Person, error)
 	AccountPeople(ctx context.Context, accountID string) ([]model.Person, error)
 	FindPerson(ctx context.Context, accountID, identifier string) (*model.Person, error)
+	SearchPeople(ctx context.Context, accountID, query string) ([]model.Person, error)
 	StartChat(ctx context.Context, accountID, personID string) (*model.Chat, error)
 
 	GroupSpecs(ctx context.Context, accountID string) ([]model.GroupSpec, error)
@@ -129,6 +138,9 @@ func (s *Server) Handler() http.Handler {
 	route("DELETE /v1/accounts/{id}", s.deleteAccount)
 	route("GET /v1/accounts/{id}/people", s.accountPeople)
 	route("POST /v1/accounts/{id}/people/find", s.findPerson)
+	route("GET /v1/accounts/{id}/people/search", s.searchPeople)
+	route("GET /v1/accounts/{id}/spaces", s.spaces)
+	route("PUT /v1/accounts/{id}/spaces/{space}", s.setSpace)
 	route("POST /v1/accounts/{id}/chats", s.startChat)
 	route("POST /v1/logins", s.startLogin)
 	route("POST /v1/logins/{id}/submit", s.submitLogin)
@@ -141,6 +153,7 @@ func (s *Server) Handler() http.Handler {
 	route("POST /v1/chats/{id}/read", s.markRead)
 	route("POST /v1/chats/{id}/unread", s.markUnread)
 	route("POST /v1/chats/{id}/typing", s.typing)
+	route("POST /v1/chats/{id}/history", s.loadHistory)
 	route("POST /v1/chats/{id}/messages", s.sendMessage)
 	route("GET /v1/chats/{id}/members", s.members)
 	route("POST /v1/chats/{id}/members", s.addMember)
