@@ -44,7 +44,7 @@ import { Popover } from '@/components/Popover'
 import { useAllConversations, useVisibleConversations } from '@/hooks/useConversations'
 import { useNow } from '@/hooks/useNow'
 import { useOnline } from '@/hooks/useOnline'
-import { td } from '@/lib/i18n'
+import { tcore, td } from '@/lib/i18n'
 import { connectedCount, healthLines } from '@/lib/health'
 import { formatShortcut } from '@/lib/keys'
 import { labelsOf } from '@/lib/labels'
@@ -427,18 +427,6 @@ const KINDS: [RegExp, LucideIcon][] = [
   [/^Location\b/, MapPin],
 ]
 
-/** What the core writes for a message without words of its own. Other text is a person's. */
-const CORE_TEXTS = new Set([
-  ...['Photo', 'Video', 'Voice message', 'Sticker', 'Attachment', 'Message deleted'],
-  'View-once message',
-  'This file is old. Your phone is asked to send it again.',
-  'This file could not be fetched. Open it on your phone.',
-  'This file is no longer on your phone.',
-  'This message could not be read. Open it on your phone.',
-  'Atrium cannot show this kind of message yet. Open it on your phone.',
-  'You received a one-time code. You can only see it on your phone.',
-])
-
 function previewOf(c: Conversation, typing: string | undefined) {
   if (typing)
     return {
@@ -450,7 +438,7 @@ function previewOf(c: Conversation, typing: string | undefined) {
   if (!last) return { text: '', icon: null, sent: undefined }
   const body = last.text.replace(/\s+/g, ' ').trim()
   const icon = KINDS.find(([pattern]) => pattern.test(body))?.[1] ?? null
-  const shown = CORE_TEXTS.has(body) ? td(body) : body
+  const shown = tcore(body)
   const who = last.is_me
     ? last.status
       ? ''
