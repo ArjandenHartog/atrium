@@ -77,11 +77,14 @@ func (s *Store) EmptiedNotices(ctx context.Context) ([]string, error) {
 	return ids, rows.Err()
 }
 
-// FileNotices gives the lines that a connector wrote where a file should be, by message ID.
-func (s *Store) FileNotices(ctx context.Context) map[string]string {
+// UnclearNotices gives the lines of connectors that an earlier version stored as they came, by
+// message ID. The search index finds them.
+func (s *Store) UnclearNotices(ctx context.Context) map[string]string {
 	rows, err := s.r.QueryContext(ctx, `
-		SELECT id, text FROM messages WHERE kind = 'notice' AND deleted = 0
-			AND (text LIKE 'Failed to bridge %' OR text LIKE 'Old %. Media will be requested from your phone%')`)
+		SELECT id, text FROM messages
+		WHERE rowid IN (SELECT rowid FROM messages_fts
+				WHERE messages_fts MATCH '"Failed to bridge" OR "Media will be requested" OR "received a one-time passcode"')
+			AND kind = 'notice' AND deleted = 0`)
 	if err != nil {
 		return nil
 	}

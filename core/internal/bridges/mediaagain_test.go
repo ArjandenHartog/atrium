@@ -166,3 +166,21 @@ func TestRestoreMedia(t *testing.T) {
 		t.Errorf("there is still work: %v", ids)
 	}
 }
+
+func TestNoticeText(t *testing.T) {
+	for in, want := range map[string]string{
+		oldPhoto: waitingText,
+		"Old file attachment. Media will be requested from your phone automatically overnight.\n\nThe plan": waitingText + "\n\nThe plan",
+		"Failed to bridge voice message, please view it on the WhatsApp app":                                missingText,
+		"Failed to bridge media after re-requesting it from your phone: media no longer available on phone": goneText,
+		"Decrypting message failed, waiting for sender to re-send...":                                       unreadableText,
+		"Unknown message type, please view it on the WhatsApp app":                                          unsupportedText,
+		"Payments are not yet supported":                                                                    unsupportedText,
+		"You received a one-time passcode. For added security, you can only see it on your primary device":  codeText,
+		"Noor sent message history to Kai (12 messages), starting 3 May at 10:00":                           "Noor sent message history to Kai (12 messages), starting 3 May at 10:00",
+	} {
+		if got := noticeText(in); got != want {
+			t.Errorf("%q\n got %q\nwant %q", in, got, want)
+		}
+	}
+}

@@ -427,6 +427,18 @@ const KINDS: [RegExp, LucideIcon][] = [
   [/^Location\b/, MapPin],
 ]
 
+/** What the core writes for a message without words of its own. Other text is a person's. */
+const CORE_TEXTS = new Set([
+  ...['Photo', 'Video', 'Voice message', 'Sticker', 'Attachment', 'Message deleted'],
+  'View-once message',
+  'This file is old. Your phone is asked to send it again.',
+  'This file could not be fetched. Open it on your phone.',
+  'This file is no longer on your phone.',
+  'This message could not be read. Open it on your phone.',
+  'Atrium cannot show this kind of message yet. Open it on your phone.',
+  'You received a one-time code. You can only see it on your phone.',
+])
+
 function previewOf(c: Conversation, typing: string | undefined) {
   if (typing)
     return {
@@ -438,6 +450,7 @@ function previewOf(c: Conversation, typing: string | undefined) {
   if (!last) return { text: '', icon: null, sent: undefined }
   const body = last.text.replace(/\s+/g, ' ').trim()
   const icon = KINDS.find(([pattern]) => pattern.test(body))?.[1] ?? null
+  const shown = CORE_TEXTS.has(body) ? td(body) : body
   const who = last.is_me
     ? last.status
       ? ''
@@ -445,7 +458,7 @@ function previewOf(c: Conversation, typing: string | undefined) {
     : c.kind === 'dm'
       ? ''
       : `${(last.sender_name || '').split(' ')[0] ?? ''}: `.replace(/^: $/, '')
-  return { text: displayName(`${who}${body}`), icon, sent: last.is_me ? last.status : undefined }
+  return { text: displayName(`${who}${shown}`), icon, sent: last.is_me ? last.status : undefined }
 }
 
 const SENT = {

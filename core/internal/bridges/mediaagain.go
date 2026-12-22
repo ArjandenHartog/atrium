@@ -40,7 +40,10 @@ func (mx *localMX) applyEdit(ctx context.Context, msgID string, evtType event.Ty
 			}
 		}
 	} else if nc.MsgType == event.MsgNotice {
-		done, err := mx.m.store.FillNotice(ctx, msgID, "notice", noticeText(text), html, nil)
+		if clear := noticeText(text); clear != text {
+			text, html = clear, ""
+		}
+		done, err := mx.m.store.FillNotice(ctx, msgID, "notice", text, html, nil)
 		if err != nil || done {
 			return err
 		}
@@ -49,25 +52,34 @@ func (mx *localMX) applyEdit(ctx context.Context, msgID string, evtType event.Ty
 	return err
 }
 
-// What the connector writes where a file should be, in words that say what happened.
-var (
-	waitingNotice = regexp.MustCompile(`^Old [a-z ]+\. Media will be requested from your phone automatically [a-z]+\.`)
-	missingNotice = regexp.MustCompile(`^Failed to bridge [a-z ]+, please view it on the WhatsApp app`)
-	goneNotice    = regexp.MustCompile(`^Failed to bridge media after re-requesting it from your phone: [^\n]*`)
-)
-
 const (
-	waitingText = "This file is old. Your phone is asked to send it again."
-	missingText = "This file could not be fetched. Open it on your phone."
-	goneText    = "This file is no longer on your phone."
+	waitingText     = "This file is old. Your phone is asked to send it again."
+	missingText     = "This file could not be fetched. Open it on your phone."
+	goneText        = "This file is no longer on your phone."
+	unreadableText  = "This message could not be read. Open it on your phone."
+	unsupportedText = "Atrium cannot show this kind of message yet. Open it on your phone."
+	codeText        = "You received a one-time code. You can only see it on your phone."
 )
 
-// noticeText rewrites the lines of a connector about files. A caption after it stays.
+// What connectors write when they cannot show something, and the words that say what happened. The
+// app has translations of these texts.
+var clearNotices = []struct {
+	from *regexp.Regexp
+	to   string
+}{
+	{regexp.MustCompile(`^Old [a-z ]+\. Media will be requested from your phone automatically [a-z]+\.`), waitingText},
+	{regexp.MustCompile(`^Failed to bridge media after re-requesting it from your phone: [^\n]*`), goneText},
+	{regexp.MustCompile(`^Failed to bridge [a-z ]+, please view it on the WhatsApp app`), missingText},
+	{regexp.MustCompile(`^(Failed to transfer media\. Check Telegram app\.|Attachment no longer available[^\n]*|Failed to handle (attachment|sticker)[^\n]*)`), missingText},
+	{regexp.MustCompile(`^(Decrypting message failed, waiting for sender to re-send\.\.\.|Message couldn't be decrypted\.[^\n]*)`), unreadableText},
+	{regexp.MustCompile(`^(Unknown message type|Unsupported |Unrecognized |This message is not supported on |The bridge does not support |[A-Z][a-z ]+ are not yet supported)[\s\S]*`), unsupportedText},
+	{regexp.MustCompile(`^You received a one-time passcode\.[\s\S]*`), codeText},
+}
+
+// noticeText puts a connector's line in clear words. A caption after it stays. Only a connector
+// writes notices, so a person who types the same words is not touched.
 func noticeText(body string) string {
-	for _, n := range []struct {
-		from *regexp.Regexp
-		to   string
-	}{{waitingNotice, waitingText}, {missingNotice, missingText}, {goneNotice, goneText}} {
+	for _, n := range clearNotices {
 		if at := n.from.FindStringIndex(body); at != nil {
 			return n.to + body[at[1]:]
 		}
@@ -85,7 +97,7 @@ func (m *Manager) restoreMedia(ctx context.Context, nb *netBridge) {
 	}
 	defer func() {
 		// The lines that are left get the words they would have now.
-		for id, text := range m.store.FileNotices(ctx) {
+		for id, text := range m.store.UnclearNotices(ctx) {
 			if better := noticeText(text); better != text {
 				_, _ = m.store.FillNotice(ctx, id, "notice", better, "", nil)
 			}

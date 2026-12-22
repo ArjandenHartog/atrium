@@ -82,7 +82,9 @@ func (mx *localMX) project(ctx context.Context, sender *intent, roomID id.RoomID
 			switch mc.MsgType {
 			case event.MsgNotice:
 				n.Kind = "notice"
-				n.Text = noticeText(n.Text)
+				if clear := noticeText(n.Text); clear != n.Text {
+					n.Text, n.HTML = clear, ""
+				}
 				if isViewOnceNotice(mc.Body) {
 					n.Kind, n.Text, n.HTML = model.KindViewOnce, model.ViewOnceText, ""
 				}
