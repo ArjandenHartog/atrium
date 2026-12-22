@@ -5,6 +5,7 @@ import type { PickedRelease } from './release'
 import {
   CHECK_EVERY_MS,
   FIRST_CHECK_MS,
+  RETRY_MS,
   UnclearAnswer,
   UpdateFlow,
   type FlowDeps,
@@ -105,6 +106,21 @@ describe('UpdateFlow', () => {
     expect(subject.getState()).toMatchObject({ status: 'ready', version: '2.1.0' })
   })
 
+  it('drops a downloaded beta when betas are turned off, and looks again', async () => {
+    const find = vi.fn(async (): Promise<PickedRelease | null> => release('2.0.0-beta.1'))
+    const { subject, deps } = flow({ find })
+    subject.setAuto(true)
+    await subject.check()
+    expect(subject.installsOnQuit()).toBe(true)
+    find.mockResolvedValue(null)
+    await subject.startOver()
+    subject.setAuto(false)
+    expect(subject.getState().status).toBe('current')
+    expect(subject.found).toBeNull()
+    await subject.install(true)
+    expect(deps.apply).not.toHaveBeenCalled()
+  })
+
   it('asks once when asked twice', async () => {
     const { subject, deps } = flow()
     await Promise.all([subject.check(), subject.check()])
@@ -122,6 +138,35 @@ describe('UpdateFlow', () => {
     subject.setAuto(false)
     await vi.advanceTimersByTimeAsync(CHECK_EVERY_MS * 2)
     expect(deps.find).toHaveBeenCalledTimes(2)
+  })
+
+  it('fails in silence when nobody asked, and tries again soon', async () => {
+    vi.useFakeTimers()
+    const find = vi.fn(async (): Promise<PickedRelease | null> => release('2.0.0'))
+    find.mockRejectedValueOnce(new Error('offline'))
+    const { subject, states } = flow({ find })
+    subject.setAuto(true)
+    await vi.advanceTimersByTimeAsync(FIRST_CHECK_MS)
+    expect(subject.getState()).toEqual({ status: 'idle', auto: true })
+    await vi.advanceTimersByTimeAsync(RETRY_MS)
+    expect(subject.getState().status).toBe('ready')
+    expect(statuses(states)).not.toContain('error')
+    subject.setAuto(false)
+  })
+
+  it('answers a person who asks during an automatic check', async () => {
+    vi.useFakeTimers()
+    let fail = (_: Error): void => undefined
+    const find = vi.fn(() => new Promise<null>((_, reject) => (fail = reject)))
+    const { subject } = flow({ find })
+    subject.setAuto(true)
+    await vi.advanceTimersByTimeAsync(FIRST_CHECK_MS)
+    const asked = subject.check()
+    fail(new Error('offline'))
+    await asked
+    expect(find).toHaveBeenCalledTimes(1)
+    expect(subject.getState().status).toBe('error')
+    subject.setAuto(false)
   })
 
   it('never installs by itself; on quit only when on', async () => {

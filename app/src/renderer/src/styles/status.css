@@ -101,6 +101,9 @@
 }
 
 .status-name span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
   color: rgb(255 255 255 / 0.82);
   font-size: var(--fs-sm);
 }

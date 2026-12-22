@@ -65,6 +65,9 @@ func scanMessage(sc interface{ Scan(...any) error }) (*model.Message, error) {
 		if json.Unmarshal([]byte(extra), &x) == nil {
 			m.Poll, m.Location, m.Previews = x.Poll, x.Location, x.Previews
 			m.Forwarded, m.Contacts = x.Forwarded, x.Contacts
+			if avatar == "" {
+				m.Sender.AvatarURL = model.MediaURL(x.Avatar)
+			}
 		}
 	}
 	if m.Deleted {
@@ -81,6 +84,7 @@ type messageExtra struct {
 	Previews  []model.LinkPreview `json:"previews,omitempty"`
 	Forwarded *model.Forwarded    `json:"forwarded,omitempty"`
 	Contacts  []model.ContactCard `json:"contacts,omitempty"`
+	Avatar    string              `json:"sender_avatar,omitempty"`
 }
 
 func truncate(s string, n int) string {
@@ -198,6 +202,29 @@ func (s *Store) CountMessages(ctx context.Context, chatID string) (n int, err er
 	return n, err
 }
 
+// DeleteMessagesBefore removes the messages of a chat from before ts, for updates that last a day,
+// and returns the media they had.
+func (s *Store) DeleteMessagesBefore(ctx context.Context, chatID string, ts int64) (media []string, err error) {
+	old, err := s.queryMessages(ctx, msgSelect+` WHERE m.chat_id = ? AND m.ts < ? ORDER BY m.ts`, chatID, ts)
+	if err != nil || len(old) == 0 {
+		return nil, err
+	}
+	if _, err = s.w.ExecContext(ctx, `DELETE FROM messages WHERE chat_id = ? AND ts < ?`, chatID, ts); err != nil {
+		return nil, err
+	}
+	for _, m := range old {
+		for _, a := range m.Attachments {
+			if a.ID != "" {
+				media = append(media, a.ID)
+			}
+		}
+		if id := strings.TrimPrefix(m.Sender.AvatarURL, "/v1/media/"); id != "" {
+			media = append(media, id)
+		}
+	}
+	return media, nil
+}
+
 func (s *Store) queryMessages(ctx context.Context, q string, args ...any) ([]*model.Message, error) {
 	rows, err := s.r.QueryContext(ctx, q, args...)
 	if err != nil {
@@ -242,6 +269,8 @@ type NewMessage struct {
 	Previews    []model.LinkPreview
 	Forwarded   *model.Forwarded
 	Contacts    []model.ContactCard
+	// SenderAvatar is the photo of a sender who is no contact.
+	SenderAvatar string
 }
 
 // SetContacts turns the message into a shared contact: the cards replace the
@@ -257,10 +286,10 @@ func (n *NewMessage) SetContacts(cards []model.ContactCard) {
 
 // extraJSON is the content of the extra column: the parts few messages have.
 func (n NewMessage) extraJSON() string {
-	if n.Poll == nil && n.Location == nil && len(n.Previews) == 0 && n.Forwarded == nil && len(n.Contacts) == 0 {
+	if n.Poll == nil && n.Location == nil && len(n.Previews) == 0 && n.Forwarded == nil && len(n.Contacts) == 0 && n.SenderAvatar == "" {
 		return ""
 	}
-	raw, _ := json.Marshal(messageExtra{n.Poll, n.Location, n.Previews, n.Forwarded, n.Contacts})
+	raw, _ := json.Marshal(messageExtra{n.Poll, n.Location, n.Previews, n.Forwarded, n.Contacts, n.SenderAvatar})
 	return string(raw)
 }
 
