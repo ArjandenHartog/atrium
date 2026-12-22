@@ -22,13 +22,7 @@ import type { ChatPrefs, Draft, Prefs } from '@/lib/prefs'
 import type { DataState } from './reducers'
 
 export type CoreUiStatus = 'connecting' | 'ready' | 'restarting' | 'failed'
-export type View =
-  | 'inbox'
-  | 'status'
-  | 'stats'
-  | 'add-account'
-  | 'move-accounts'
-  | 'settings'
+export type View = 'inbox' | 'status' | 'stats' | 'add-account' | 'move-accounts' | 'settings'
 export type SettingsSection =
   | 'accounts'
   | 'sync'
