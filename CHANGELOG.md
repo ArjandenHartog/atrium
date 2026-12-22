@@ -61,6 +61,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 
 - "Copy text" and the other copy buttons work again in the desktop app. They always said "Could not copy".
+- Slack: signing in on the website comes first now, and a captcha that expired or failed in the sign-in window makes room for a new one instead of staying stuck.
 - With two accounts on one network in the same group, a message from the one no longer shows up as your own in the chat of the other. It counts as unread and sends a notification again, and the member list shows the other account as a member.
 - The sync server answers health checks on its bare address too, so an uptime monitor no longer reports a working server as down.
 - The emoji list opens right away. The first time after a start it could freeze the window for seconds, because every emoji was drawn at once; now only the rows in view are. A category button also jumps to the start of its category.
