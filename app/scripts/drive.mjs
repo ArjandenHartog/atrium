@@ -49,18 +49,26 @@ export async function launch({
     },
     stdio: ['ignore', 'inherit', 'inherit'],
   })
+  let ended = ''
+  child.on('error', (error) => (ended = error.message))
+  child.on('exit', (code, signal) => (ended ||= `the app stopped with ${signal ?? `code ${code}`}`))
 
   let target
+  let seen = []
   for (let i = 0; i < timeout / 200 && !target; i += 1) {
     await sleep(200)
     const list = await fetch(`http://127.0.0.1:${port}/json`)
       .then((r) => r.json())
       .catch(() => [])
+    seen = list.map((t) => `${t.type} ${t.url}`)
     target = list.find((t) => t.type === 'page' && t.url.startsWith('atrium://'))
   }
   if (!target) {
+    const state = ended || 'the app is still running'
     child.kill()
-    throw new Error('The app window did not open')
+    throw new Error(
+      `The app window did not open in ${timeout / 1000} s (${state}; pages: ${seen.join(', ') || 'none'})`,
+    )
   }
 
   const socket = new WebSocket(target.webSocketDebuggerUrl)
