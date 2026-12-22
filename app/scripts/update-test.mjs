@@ -165,7 +165,9 @@ async function chatsShow(page) {
     const state = await look()
     console.log(`      no chats yet: ${JSON.stringify(state)}`)
     if (state.visible === 'visible' && state.drawing) {
-      throw new Error(`${error.message}; ${page.problems.join(' | ') || 'no errors'}`)
+      throw new Error(`${error.message}; ${page.problems.join(' | ') || 'no errors'}`, {
+        cause: error,
+      })
     }
     await page.send('Page.bringToFront')
     await page.waitFor(rows, 20_000).catch(async (again) => {
