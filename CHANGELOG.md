@@ -15,6 +15,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Lines beside a chat that jump to where the conversation picked up again, with a preview of what was said.
 - When a message was read and by whom, the time between sending and editing, and how far your last message got in the inbox.
 - An Infaris look in Settings, Appearance: warm graphite or paper, one red and straight corners.
+- A Zinc look in Settings, Appearance, in the manner of T3 Code: black or near-white, neutral greys, one blue, a two-line message field and your own messages in grey.
 - Network logos can be quiet: one colour, without a coloured tile. They are in their own colours unless you pick Quiet in Settings, Appearance, Logo colours.
 - Desktop app (Electron, React) and local core `atriumd` (Go, SQLite) with built-in connectors for WhatsApp, Telegram, Instagram, Messenger, Slack, LinkedIn, Google Messages, X and Bluesky. Not yet tested with real accounts on every network.
 - Unified inbox, merged contacts, search, labels, snooze, reminders, scheduled send, polls, location and chat export.
