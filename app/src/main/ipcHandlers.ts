@@ -16,7 +16,8 @@ import type { DesktopSettingsStore } from './desktop'
 import { mt, setLanguage } from './lang'
 import { downloadGif, searchGifs } from './giphy'
 import { openLoginWindow } from './loginWindow'
-import { openPdf } from './pdf'
+import { openFile } from './reader'
+import { openEvent } from './calendar'
 import { saveMedia } from './saveMedia'
 import { t3Files, t3Installed, t3Open, t3Threads } from './t3code'
 import { isSecretName, type Secrets } from './secrets'
@@ -194,7 +195,8 @@ export function registerIpc(deps: IpcDeps): void {
   handle(IPC.saveMedia, (event, files: unknown) =>
     saveMedia(files, readyConnection(core), senderWindow(event)),
   )
-  handle(IPC.openPdf, (_event, file: unknown) => openPdf(file, readyConnection(core)))
+  handle(IPC.openFile, (_event, file: unknown) => openFile(file, readyConnection(core)))
+  handle(IPC.openEvent, (_event, event: unknown) => openEvent(event))
   handle(IPC.t3Installed, () => t3Installed())
   handle(IPC.t3Threads, () => t3Threads())
   handle(IPC.t3Files, (_event, files: unknown) => t3Files(files, readyConnection(core)))

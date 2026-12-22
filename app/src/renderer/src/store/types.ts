@@ -78,7 +78,7 @@ export type DialogState =
   | { type: 'location'; chatId: string }
   | { type: 'schedule'; chatId: string; text: string; mentions: Mention[]; onDone: () => void }
   | { type: 'reschedule'; id: string }
-  | { type: 'forward'; message: Message }
+  | { type: 'forward'; message: Message; more?: Message[] }
   | { type: 't3'; key: string; message?: Message }
   | { type: 'remind'; message: Message }
   | { type: 'edits'; message: Message }
@@ -153,6 +153,8 @@ export interface UiState {
   lightbox: Lightbox | null
   toast: Toast | null
   replyTo: Message | null
+  /** Ids of the messages that are ticked; null when nothing is being selected. */
+  selection: string[] | null
   editing: Message | null
   timelines: Record<string, TimelineMeta>
   /** Chats of which the network has nothing older than what is here. */
@@ -186,6 +188,7 @@ export interface Actions {
   setSide(side: SidePanel | null): void
   setLightbox(lightbox: Lightbox | null): void
   setReplyTo(message: Message | null): void
+  setSelection(ids: string[] | null): void
   setEditing(message: Message | null): void
   showToast(text: string, options?: Partial<Pick<Toast, 'tone' | 'undo' | 'action'>>): void
   dismissToast(): void

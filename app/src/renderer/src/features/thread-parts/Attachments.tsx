@@ -183,17 +183,25 @@ export function Album({ messages }: { messages: Message[] }) {
 }
 
 const isPdf = (a: Attachment): boolean => a.mime === 'application/pdf' || /\.pdf$/i.test(a.name)
+/** The same list as in main/office/page.ts. */
+const READABLE =
+  /\.(docx|docm|dotx|xlsx|xlsm|csv|tsv|txt|md|log|json|xml|ya?ml|ini|sql|js|ts|tsx|css|py|go|sh|ps1|srt|vtt)$/i
 
 function FileCard({ attachment: a }: { attachment: Attachment }) {
   const ext = (a.name.split('.').pop() ?? '').slice(0, 4).toUpperCase()
   const name = displayName(a.name) || 'File'
-  const reader = isPdf(a) && !!window.atrium?.openPdf
+  const reader = (isPdf(a) || READABLE.test(a.name)) && !!window.atrium?.openFile
   const save = (): void => void saveAttachments([a])
   const read = (): void =>
     void window
-      .atrium!.openPdf({ url: srcOf(a), name: /\.pdf$/i.test(a.name) ? a.name : `${name}.pdf` })
+      .atrium!.openFile({
+        url: srcOf(a),
+        name: !isPdf(a) || /\.pdf$/i.test(a.name) ? a.name : `${name}.pdf`,
+      })
       .catch((e: unknown) =>
-        useStore.getState().showToast(bridgeError(e, 'Could not open this PDF'), { tone: 'error' }),
+        useStore
+          .getState()
+          .showToast(bridgeError(e, 'Could not open this file'), { tone: 'error' }),
       )
   return (
     <div className="file-row">

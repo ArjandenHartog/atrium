@@ -1537,3 +1537,83 @@
 .separator.net .account-dot {
   margin-right: 2px;
 }
+
+/* A number, address or moment in a message: looks like text until you point at it. */
+.fact {
+  color: inherit;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.fact:hover {
+  text-decoration-style: solid;
+}
+
+.code-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  color: var(--link);
+  font-size: var(--fs-sm);
+}
+
+.code-btn b {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.06em;
+}
+
+.code-btn:hover {
+  background: var(--hover);
+}
+
+/* Selecting messages */
+.msg.selecting {
+  position: relative;
+  padding-left: 32px;
+  border-radius: var(--r-md);
+  cursor: pointer;
+  user-select: none;
+}
+
+.msg.selecting .msg-actions {
+  display: none;
+}
+
+.msg.chosen {
+  background: var(--accent-soft);
+}
+
+.msg-check {
+  position: absolute;
+  top: 50%;
+  left: 6px;
+  width: 16px;
+  height: 16px;
+  margin: -8px 0 0;
+  accent-color: var(--accent);
+}
+
+.selection-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0 var(--thread-pad, 40px) 20px;
+  padding: 8px 8px 8px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--bg);
+}
+
+.selection-bar b {
+  flex: 1;
+  font-weight: var(--fw-medium);
+}
+
+.thread:has(> .selection-bar) > .composer-wrap {
+  display: none;
+}

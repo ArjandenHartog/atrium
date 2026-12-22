@@ -51,6 +51,7 @@ export const useStore = create<AppState>()((set, get) => {
     lightbox: null,
     toast: null,
     replyTo: null,
+    selection: null,
     editing: null,
     timelines: {},
     historyEnd: {},
