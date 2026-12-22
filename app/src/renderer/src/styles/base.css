@@ -275,6 +275,12 @@ textarea::placeholder {
   user-select: none;
 }
 
+/* Darker towards the bottom gives depth and only makes the letters easier to read. */
+.avatar-face.plain {
+  background-image: linear-gradient(160deg, transparent 20%, rgb(0 0 0 / 0.28));
+  letter-spacing: 0.01em;
+}
+
 .avatar-face img {
   width: 100%;
   height: 100%;

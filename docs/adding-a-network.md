@@ -6,7 +6,7 @@ Open a "Network request" issue first. Check three things before you write code: 
 
 ## 1. Find a connector that works as a library
 
-You need a Go package that returns a `bridgev2.NetworkConnector`. Look at how the existing ones are imported in `core/internal/bridges/connectors.go`, for example `go.mau.fi/mautrix-slack/pkg/connector`. It must not need a public HTTP endpoint or a Matrix homeserver, and it must build with `CGO_ENABLED=0`: the core is pure Go so it can be cross compiled for every system without a C toolchain. A connector that needs cgo or Rust is a separate discussion: Signal is still planned partly for that reason (its connector builds on the Rust libsignal library).
+You need a Go package that returns a `bridgev2.NetworkConnector`. Look at how the existing ones are imported in `core/internal/bridges/connectors.go`, for example `go.mau.fi/mautrix-slack/pkg/connector`. It must not need a public HTTP endpoint or a Matrix homeserver, and it must build with `CGO_ENABLED=0`: the core is pure Go so it can be cross compiled for every system without a C toolchain. A connector that needs cgo or Rust goes behind a build tag: see `core/internal/bridges/signal.go` and [signal.md](signal.md).
 
 ```sh
 cd core

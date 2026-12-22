@@ -3,6 +3,7 @@ package bridges
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -94,6 +95,8 @@ type fakeClient struct {
 	did   []string
 	// failing makes the network refuse what it is asked.
 	failing atomic.Bool
+	// older is how many pages of older messages the network has.
+	older int
 }
 
 var _ bridgev2.IdentifierResolvingNetworkAPI = (*fakeClient)(nil)
@@ -133,7 +136,7 @@ func (c *fakeClient) chatInfo(id networkid.PortalID) *bridgev2.ChatInfo {
 		}
 	}
 	return &bridgev2.ChatInfo{
-		Type:    ptr.Ptr(database.RoomTypeDM),
+		Type: ptr.Ptr(database.RoomTypeDM), CanBackfill: true,
 		Members: &bridgev2.ChatMemberList{IsFull: true, OtherUserID: networkid.UserID(id), Members: []bridgev2.ChatMember{me, member(string(id), 0)}},
 	}
 }
@@ -389,6 +392,62 @@ func TestLateStateDoesNotBringAnAccountBack(t *testing.T) {
 	}
 	if accounts, _ := st.ListAccounts(ctx); len(accounts) != 0 {
 		t.Errorf("%d accounts came back", len(accounts))
+	}
+}
+
+// Every connector that is compiled in starts without an account and offers its login methods.
+func TestEveryConnectorStarts(t *testing.T) {
+	dir := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	st, err := store.Open(ctx, filepath.Join(dir, "atrium.db"), events.NewHub())
+	if err != nil {
+		t.Fatal(err)
+	}
+	md, err := media.New(filepath.Join(dir, "media"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := NewManager(zerolog.Nop(), st, md, dir)
+	if err = m.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		m.Stop()
+		cancel()
+		_ = st.Close()
+	})
+	available := map[string]model.Network{}
+	for _, n := range m.Networks() {
+		if n.Status == "available" {
+			available[n.ID] = n
+		}
+	}
+	for _, c := range registry {
+		n, ok := available[c.Network]
+		if !ok {
+			t.Errorf("%s did not start", c.Network)
+			continue
+		}
+		if want := max(1, len(c.Flows)); len(n.LoginFlows) < want {
+			t.Errorf("%s offers %d login methods, want %d", c.Network, len(n.LoginFlows), want)
+		}
+		for _, f := range n.LoginFlows {
+			if _, known := flowTexts[c.Network+"/"+f.ID]; !known {
+				t.Errorf("%s/%s has no text of its own", c.Network, f.ID)
+			}
+		}
+	}
+	// The server picker depends on these routes of the Discord connector.
+	nb, err := m.net("discord")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, method := range []string{"GET /v1/guilds", "POST /v1/guilds/1", "DELETE /v1/guilds/1"} {
+		verb, path, _ := strings.Cut(method, " ")
+		req, _ := http.NewRequestWithContext(ctx, verb, path, http.NoBody)
+		if _, pattern := nb.mx.prov.router.Handler(req); pattern == "" {
+			t.Errorf("the Discord connector has no route %s", method)
+		}
 	}
 }
 

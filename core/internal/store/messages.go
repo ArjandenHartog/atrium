@@ -192,6 +192,12 @@ func (s *Store) ListMessages(ctx context.Context, chatIDs []string, before int64
 	return out, hasMore, err
 }
 
+// CountMessages is how many messages of a chat are stored.
+func (s *Store) CountMessages(ctx context.Context, chatID string) (n int, err error) {
+	err = s.r.QueryRowContext(ctx, `SELECT COUNT(*) FROM messages WHERE chat_id = ?`, chatID).Scan(&n)
+	return n, err
+}
+
 func (s *Store) queryMessages(ctx context.Context, q string, args ...any) ([]*model.Message, error) {
 	rows, err := s.r.QueryContext(ctx, q, args...)
 	if err != nil {

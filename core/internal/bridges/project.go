@@ -82,6 +82,9 @@ func (mx *localMX) project(ctx context.Context, sender *intent, roomID id.RoomID
 			switch mc.MsgType {
 			case event.MsgNotice:
 				n.Kind = "notice"
+				if isViewOnceNotice(mc.Body) {
+					n.Kind, n.Text, n.HTML = model.KindViewOnce, model.ViewOnceText, ""
+				}
 			case event.MsgEmote:
 				n.Text = capText("* " + senderName + " " + mc.Body)
 			case event.MsgImage, event.MsgVideo, event.MsgAudio, event.MsgFile:
@@ -107,6 +110,11 @@ func (mx *localMX) project(ctx context.Context, sender *intent, roomID id.RoomID
 		}
 		if cards := telegramContact(content.Raw); len(cards) > 0 && evtType == event.EventMessage {
 			n.SetContacts(cards)
+		}
+		if mc.BeeperViewLimited != nil {
+			n.Kind, n.Text, n.HTML, n.Contacts = model.KindViewOnce, model.ViewOnceText, "", nil
+			n.Attachments = nil
+			mx.dropMedia(ctx, mc)
 		}
 		mx.relate(&n, mc.RelatesTo)
 		n.Previews = mx.previews(mc)
@@ -199,6 +207,46 @@ func (mx *localMX) ghostNameByMXID(ctx context.Context, userID id.UserID) string
 		return ghost.Name
 	}
 	return ""
+}
+
+// isViewOnceNotice recognises what the connectors write in place of a photo, video or voice
+// message that can be opened once. Its content stays on the phone: the networks do not send it
+// to linked devices, and where one does, disable_view_once in connectors.go leaves it out.
+// Only a connector writes notices, so nobody can fake one by typing the same words.
+func isViewOnceNotice(body string) bool {
+	switch body {
+	case "Sent a view-once message.", "View-once media is no longer available.", "Invalid view-once media message.": // Signal
+		return true
+	}
+	return strings.HasPrefix(body, "You received a view once message") ||
+		strings.HasPrefix(body, "You sent a view once message") ||
+		(strings.HasPrefix(body, "This ") && (strings.Contains(body, " can only be viewed once.") || strings.Contains(body, " can only be replayed once.")))
+}
+
+// dropMedia deletes the file of a view-once message that the connector fetched anyway, unless
+// something else uses the same file.
+func (mx *localMX) dropMedia(ctx context.Context, mc *event.MessageEventContent) {
+	uri := mc.URL
+	if uri == "" && mc.File != nil {
+		uri = mc.File.URL
+	}
+	mid := mediaIDFromURI(uri)
+	if mid == "" {
+		return
+	}
+	unused, err := mx.m.store.UnusedMedia(ctx)
+	if err != nil {
+		return
+	}
+	if !slices.ContainsFunc(unused, func(u store.MediaMeta) bool { return u.ID == mid }) {
+		return
+	}
+	if err = mx.m.media.Remove(mid); err == nil {
+		err = mx.m.store.DeleteMediaMeta(ctx, mid)
+	}
+	if err != nil {
+		mx.log.Warn().Err(err).Msg("Could not remove a view-once file")
+	}
 }
 
 // reparse reads an event into another type. Connectors put polls in the

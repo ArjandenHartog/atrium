@@ -24,6 +24,7 @@ type ConversationActions = Pick<
   | 'loadTimeline'
   | 'preloadTimeline'
   | 'loadOlder'
+  | 'loadHistory'
   | 'markConversationRead'
   | 'loadReceipts'
   | 'openReminder'
@@ -245,6 +246,34 @@ export function createConversationActions(set: Set, get: Get): ConversationActio
       }
     },
 
+    async loadHistory(key) {
+      const conversation = conversationByKey(get(), key, Date.now())
+      const ids = conversation?.chatIds.filter((id) => !get().historyEnd[id]) ?? []
+      let added = 0
+      let problem: unknown
+      for (const id of ids) {
+        try {
+          const result = await getClient().loadHistory(id)
+          added += result.added
+          if (!result.more) set((s) => ({ historyEnd: { ...s.historyEnd, [id]: true } }))
+        } catch (error) {
+          problem = error
+        }
+      }
+      if (added > 0) {
+        set((s) => {
+          const meta = s.timelines[key]
+          return meta ? { timelines: { ...s.timelines, [key]: { ...meta, hasMore: true } } } : s
+        })
+        await get().loadOlder(key)
+      } else if (problem) {
+        get().showToast(
+          problem instanceof Error ? problem.message : 'Could not get older messages',
+          { tone: 'error' },
+        )
+      }
+    },
+
     markConversationRead(key) {
       const conversation = conversationByKey(get(), key, Date.now())
       if (!conversation) return
@@ -263,6 +292,8 @@ export function createConversationActions(set: Set, get: Get): ConversationActio
 
     async patchChats(chatIds, patch) {
       const before = get().chats
+      const mirror =
+        get().prefs.mirror && (patch.pinned !== undefined || patch.muted_until !== undefined)
       set((s) => {
         const chats = { ...s.chats }
         for (const id of chatIds) {
@@ -278,7 +309,7 @@ export function createConversationActions(set: Set, get: Get): ConversationActio
         for (let from = 0; from < chatIds.length; from += 5000) {
           const part = chatIds.slice(from, from + 5000)
           try {
-            const { results } = await getClient().patchChats(part, patch)
+            const { results } = await getClient().patchChats(part, patch, mirror)
             for (const r of results) if (!r.ok) failed.push(r.id)
           } catch {
             failed.push(...part)
@@ -287,7 +318,7 @@ export function createConversationActions(set: Set, get: Get): ConversationActio
       } else {
         for (const id of chatIds) {
           try {
-            await getClient().patchChat(id, patch)
+            await getClient().patchChat(id, patch, mirror)
           } catch {
             failed.push(id)
           }
@@ -357,7 +388,7 @@ export function createConversationActions(set: Set, get: Get): ConversationActio
         activeKey: s.activeKey === conversation.key ? null : s.activeKey,
       }))
       void getClient()
-        .markUnread(chat.id)
+        .markUnread(chat.id, get().prefs.mirror)
         .catch(() => undefined)
     },
 

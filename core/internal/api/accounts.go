@@ -83,3 +83,33 @@ func (s *Server) patchAccount(w http.ResponseWriter, r *http.Request) (any, erro
 	}
 	return s.Store.SetAccountName(r.Context(), r.PathValue("id"), name)
 }
+
+// spaces lists the places with many chats of an account, such as Discord servers.
+func (s *Server) spaces(_ http.ResponseWriter, r *http.Request) (any, error) {
+	acc, err := s.Store.GetAccount(r.Context(), r.PathValue("id"))
+	if err != nil {
+		return nil, err
+	}
+	return s.Backend.Spaces(r.Context(), acc.ID)
+}
+
+// setSpace brings the chats of a place in or takes them out, and returns the new list.
+func (s *Server) setSpace(w http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct {
+		On *bool `json:"on"`
+	}
+	if err := decode(w, r, &in); err != nil {
+		return nil, err
+	}
+	if in.On == nil {
+		return nil, badRequest("on is missing")
+	}
+	acc, err := s.Store.GetAccount(r.Context(), r.PathValue("id"))
+	if err != nil {
+		return nil, err
+	}
+	if err = s.Backend.SetSpace(r.Context(), acc.ID, r.PathValue("space"), *in.On); err != nil {
+		return nil, err
+	}
+	return s.Backend.Spaces(r.Context(), acc.ID)
+}

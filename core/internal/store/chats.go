@@ -266,6 +266,8 @@ type ChatMeta struct {
 	Blocked      bool
 	ReadOnly     bool
 	Disappearing int64
+	// StartLow puts a new chat under low priority. It only counts the first time.
+	StartLow bool
 }
 
 // ResolveChat fills a placeholder chat with bridge metadata and makes it
@@ -288,9 +290,10 @@ func (s *Store) ResolveChat(ctx context.Context, roomID string, m ChatMeta) (*mo
 		UPDATE chats SET account_id = ?, network = ?, kind = ?,
 			title = COALESCE(NULLIF(?, ''), title), avatar = COALESCE(NULLIF(?, ''), avatar),
 			other_remote_id = ?, hidden = ?, request = ?, blocked = ?, disappearing = ?, read_only = ?,
-			caps = COALESCE(NULLIF(?, ''), caps)
+			caps = COALESCE(NULLIF(?, ''), caps),
+			low_priority = CASE WHEN ? AND account_id = '' THEN 1 ELSE low_priority END
 		WHERE id = ?`, m.AccountID, m.Network, m.Kind, m.Title, m.AvatarID, m.OtherRemoteID, hidden,
-		b2i(m.Request), b2i(m.Blocked), m.Disappearing, b2i(m.ReadOnly), caps, id)
+		b2i(m.Request), b2i(m.Blocked), m.Disappearing, b2i(m.ReadOnly), caps, b2i(m.StartLow), id)
 	if err != nil {
 		return nil, err
 	}

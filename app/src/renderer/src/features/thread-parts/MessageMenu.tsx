@@ -23,6 +23,7 @@ import { useStore } from '@/store'
 import { Floating, type Anchor } from './Floating'
 import { useSecret } from './hooks'
 import { saveAttachments } from './save'
+import { isViewOnce } from './ViewOnce'
 
 export type MenuMode = 'menu' | 'react'
 
@@ -86,7 +87,7 @@ export function MessageMenu({
   const settled = isSettled(message)
   const failed = message.status === 'failed'
   const live = !message.deleted
-  const hasText = message.text !== ''
+  const hasText = message.text !== '' && !isViewOnce(message)
   const media = message.attachments.filter((a) => !a.url.startsWith('blob:'))
 
   const run = (action: () => void) => (): void => {
@@ -143,7 +144,7 @@ export function MessageMenu({
       setSide({ type: 'thread', root: message }),
     )
   }
-  if (live && settled && !message.poll) {
+  if (live && settled && !message.poll && !isViewOnce(message)) {
     add('forward', <Forward size={15} />, 'Forward', () => openDialog({ type: 'forward', message }))
   }
   sep('s1')

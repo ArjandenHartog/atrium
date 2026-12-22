@@ -17,6 +17,7 @@ import { findMoments, type Moment } from '@/lib/moments'
 import { buildTimeline, findFirstUnreadId, type TimelineItem } from '@/lib/timeline'
 import { useStore } from '@/store'
 import { MessageRow } from './MessageRow'
+import { HistoryStart } from './thread-parts/HistoryStart'
 import { Moments } from './thread-parts/Moments'
 
 const NEAR_BOTTOM = 80
@@ -382,11 +383,7 @@ export function Timeline({ conversation, messages, merged }: Props) {
         aria-label="Messages"
       >
         <div className="timeline-spacer" />
-        {ready && !meta.hasMore && (
-          <div className="separator notice timeline-start">
-            This is the start of the conversation
-          </div>
-        )}
+        {ready && !meta.hasMore && <HistoryStart conversation={conversation} />}
         {
           <Virtualizer
             key={epoch}

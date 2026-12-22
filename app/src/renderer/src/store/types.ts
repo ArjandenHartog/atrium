@@ -86,6 +86,7 @@ export type DialogState =
   | { type: 'add-member'; chatId: string }
   | { type: 'bookmarks' }
   | { type: 'reminders' }
+  | { type: 'spaces'; accountId: string }
   | { type: 'summary'; key: string }
   | {
       type: 'confirm'
@@ -110,6 +111,8 @@ export interface UiState {
   epoch: number
   health: Health | null
   view: View
+  /** The network to sign in to when the add-account page opens. */
+  signInTo: NetworkID | null
   settingsSection: SettingsSection
   tab: InboxTab
   networkFilter: NetworkID | null
@@ -139,6 +142,8 @@ export interface UiState {
   replyTo: Message | null
   editing: Message | null
   timelines: Record<string, TimelineMeta>
+  /** Chats of which the network has nothing older than what is here. */
+  historyEnd: Record<string, true>
   login: LoginState
   prefs: Prefs
 }
@@ -150,6 +155,8 @@ export interface Actions {
   handleEvent(event: StreamEvent): void
 
   setView(view: View): void
+  /** Opens the sign-in page of one network. */
+  signIn(network: NetworkID): void
   openSettings(section?: SettingsSection): void
   setTab(tab: InboxTab): void
   setNetworkFilter(network: NetworkID | null): void
@@ -191,6 +198,8 @@ export interface Actions {
   /** Loads the messages of a chat that is about to open. */
   preloadTimeline(key: string): void
   loadOlder(key: string): Promise<void>
+  /** Fetches messages from the network that are older than what is stored here. */
+  loadHistory(key: string): Promise<void>
   markConversationRead(key: string): void
   /** Loads who has read what in the group chats of a conversation. */
   loadReceipts(chatIds: string[]): void

@@ -6,9 +6,11 @@ require (
 	github.com/coder/websocket v1.8.17
 	github.com/rs/zerolog v1.35.1
 	go.mau.fi/mautrix-bluesky v0.2510.1-0.20261205211552-36d9fa307712
+	go.mau.fi/mautrix-discord v0.7.6-0.20261221152802-c991b1613ccf
 	go.mau.fi/mautrix-gmessages v0.2612.1-0.20261221174326-411742a71d5b
 	go.mau.fi/mautrix-linkedin v0.2611.1-0.20261217115317-af8c95113aed
 	go.mau.fi/mautrix-meta v0.2612.1-0.20261221142817-ab7fa74e0a34
+	go.mau.fi/mautrix-signal v0.2612.1-0.20261221160508-1787a9fd7377
 	go.mau.fi/mautrix-slack v0.2612.1-0.20261221153007-c779d182baff
 	go.mau.fi/mautrix-telegram v0.2612.1-0.20261221105839-70f7fa6e5a3c
 	go.mau.fi/mautrix-twitter v0.2612.1-0.20261221110358-571f8ace0c3c
@@ -36,6 +38,7 @@ require (
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/bluesky-social/indigo v0.0.0-20260415173638-b5f5bed0bd3c // indirect
 	github.com/bwesterb/go-ristretto v1.2.4 // indirect
+	github.com/bwmarrin/discordgo v0.27.0 // indirect
 	github.com/bytemare/cryptotools v0.0.0-20210309005813-f9985b05742f // indirect
 	github.com/bytemare/opaque v0.0.0-20210310201842-16a10d180656 // indirect
 	github.com/bytemare/voprf v0.0.0-20210221170502-f0af88d24d16 // indirect
@@ -47,6 +50,7 @@ require (
 	github.com/earthboundkid/versioninfo/v2 v2.24.1 // indirect
 	github.com/ebitengine/purego v0.10.1 // indirect
 	github.com/elliotchance/orderedmap/v3 v3.1.0 // indirect
+	github.com/emersion/go-vcard v0.0.0-20241024213814-c9703dde27ff // indirect
 	github.com/felixge/httpsnoop v1.0.4 // indirect
 	github.com/fxamacker/cbor/v2 v2.10.0 // indirect
 	github.com/gabriel-vasile/mimetype v1.4.16 // indirect
@@ -70,7 +74,7 @@ require (
 	github.com/hashicorp/golang-lru v1.0.2 // indirect
 	github.com/hashicorp/golang-lru/v2 v2.0.7 // indirect
 	github.com/icholy/digest v1.2.0 // indirect
-	github.com/imroc/req/v3 v3.56.0 // indirect
+	github.com/imroc/req/v3 v3.57.0 // indirect
 	github.com/ipfs/bbloom v0.0.4 // indirect
 	github.com/ipfs/go-block-format v0.2.0 // indirect
 	github.com/ipfs/go-cid v0.4.1 // indirect
@@ -95,6 +99,7 @@ require (
 	github.com/lib/pq v1.12.3 // indirect
 	github.com/mattn/go-colorable v0.1.15 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
+	github.com/mattn/go-pointer v0.0.1 // indirect
 	github.com/matttproud/golang_protobuf_extensions/v2 v2.0.0 // indirect
 	github.com/minio/sha256-simd v1.0.1 // indirect
 	github.com/mr-tron/base58 v1.2.0 // indirect
@@ -153,6 +158,8 @@ require (
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/time v0.3.0 // indirect
 	golang.org/x/xerrors v0.0.0-20231012003039-104605ab7028 // indirect
+	google.golang.org/genproto/googleapis/rpc v0.0.0-20260921155816-b14227669459 // indirect
+	google.golang.org/grpc v1.86.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 	gopkg.in/natefinch/lumberjack.v2 v2.2.1 // indirect
 	lukechampine.com/blake3 v1.2.1 // indirect
@@ -167,3 +174,5 @@ replace go.mau.fi/webp => ./third_party/webp
 replace github.com/imroc/req/v3 => github.com/beeper/req/v3 v3.0.0-20261112020631-42bebc180e13
 
 replace github.com/slack-go/slack => github.com/beeper/slackgo v0.0.0-20261209105413-d53e399e6cfb
+
+replace github.com/bwmarrin/discordgo => github.com/beeper/discordgo v0.0.0-20261216173012-75b24a1534b1

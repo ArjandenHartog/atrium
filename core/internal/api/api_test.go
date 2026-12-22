@@ -25,13 +25,19 @@ const token = "test-token-0123456789"
 
 func serve(t *testing.T) *httptest.Server { return serveWith(t, nil) }
 
+// serveIn is serve that also tells where the data is.
+func serveIn(t *testing.T) (ts *httptest.Server, dir string) {
+	ts = serveWith(t, func(md *media.Store) { dir = filepath.Dir(md.Dir()) })
+	return ts, dir
+}
+
 // serveWith is serve with a chance to change the media store (limits) before it is used.
 func serveWith(t *testing.T, tune func(*media.Store)) *httptest.Server {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	dir := t.TempDir()
 	hub := events.NewHub()
-	st, err := store.Open(ctx, filepath.Join(dir, "a.db"), hub)
+	st, err := store.Open(ctx, filepath.Join(dir, "atrium.db"), hub)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +53,7 @@ func serveWith(t *testing.T, tune func(*media.Store)) *httptest.Server {
 		t.Fatal(err)
 	}
 	srv, err := api.New(api.Options{Log: zerolog.Nop(), Store: st, Media: md, Hub: hub, Backend: backend,
-		Scheduler: schedule.New(zerolog.Nop(), st, backend), Token: token, Demo: true})
+		Scheduler: schedule.New(zerolog.Nop(), st, backend), Token: token, Demo: true, DataDir: dir})
 	if err != nil {
 		t.Fatal(err)
 	}

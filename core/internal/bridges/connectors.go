@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	bluesky "go.mau.fi/mautrix-bluesky/pkg/connector"
+	discord "go.mau.fi/mautrix-discord/pkg/connector"
 	gmessages "go.mau.fi/mautrix-gmessages/pkg/connector"
 	linkedin "go.mau.fi/mautrix-linkedin/pkg/connector"
 	messenger "go.mau.fi/mautrix-meta/pkg/connector"
@@ -24,6 +25,9 @@ import (
 // block that comes later still arrive, through the backfill of older messages.
 //
 // archive_tag m.lowpriority is what localMX understands as "archived".
+//
+// disable_view_once keeps photos and videos that may be opened once out of the store: the sender
+// chose that they do not stay. The chat shows a card that says so instead.
 func init() {
 	Register(Connector{
 		Network: "whatsapp",
@@ -34,6 +38,7 @@ browser_name: desktop
 displayname_template: '{{or .FullName .BusinessName .PushName .Phone .RedactedPhone "Unknown"}}'
 archive_tag: m.lowpriority
 extev_polls: true
+disable_view_once: true
 animated_sticker: {target: disable}
 history_sync: {dispatch_wait: 5s}
 `),
@@ -41,17 +46,29 @@ history_sync: {dispatch_wait: 5s}
 	Register(Connector{
 		Network: "instagram",
 		Flows:   []string{instagram.FlowIDCookies, instagram.FlowIDWebNative, instagram.FlowIDAndroidNative},
-		New:     configured(func() bridgev2.NetworkConnector { return &instagram.IGConnector{} }, ""),
+		New:     configured(func() bridgev2.NetworkConnector { return &instagram.IGConnector{} }, "disable_view_once: true\n"),
 	})
 	Register(Connector{
 		Network: "messenger",
 		Flows:   []string{messenger.FlowIDFacebookCookies, messenger.FlowIDMessengerCookies},
-		New:     configured(func() bridgev2.NetworkConnector { return &messenger.MetaConnector{} }, "marketplace_space: false\n"),
+		New:     configured(func() bridgev2.NetworkConnector { return &messenger.MetaConnector{} }, "marketplace_space: false\ndisable_view_once: true\n"),
 	})
 	Register(Connector{
 		Network: "slack",
 		Flows:   []string{slack.LoginFlowIDEmail, slack.LoginFlowIDAuthToken},
 		New:     configured(func() bridgev2.NetworkConnector { return &slack.SlackConnector{} }, ""),
+	})
+	Register(Connector{
+		Network: "discord",
+		Flows:   []string{discord.LoginFlowIDRemoteAuth, discord.LoginFlowIDBrowser, discord.LoginFlowIDMachine},
+		// Only direct messages come in until the user picks servers, see spaces.go.
+		// Messages to strangers stay off: Discord restricts accounts that send them.
+		New: configured(func() bridgev2.NetworkConnector { return &discord.DiscordConnector{} }, `
+channel_name_template: "{{if and .IsGuildChannel (not .IsCategory)}}#{{.Name}}{{with .GuildName}} · {{.}}{{end}}{{else}}{{.Name}}{{end}}"
+custom_emoji_reactions: false
+extev_polls: true
+log_when_dropping_messages: false
+`),
 	})
 	Register(Connector{
 		Network: "linkedin",

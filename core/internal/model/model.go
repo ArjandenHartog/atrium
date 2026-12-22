@@ -28,6 +28,13 @@ const (
 	StatusFailed    = "failed"
 )
 
+// KindViewOnce is the kind of a message that can be opened once, on the phone only. Its text is
+// always ViewOnceText, so chat previews, search and exports read well.
+const (
+	KindViewOnce = "view_once"
+	ViewOnceText = "View-once message"
+)
+
 type LoginFlow struct {
 	ID          string `json:"id"`
 	Name        string `json:"name"`
@@ -191,6 +198,14 @@ type Person struct {
 	ChatID    string `json:"chat_id,omitempty"`
 	Admin     bool   `json:"admin,omitempty"`
 	IsMe      bool   `json:"is_me,omitempty"`
+}
+
+// Space is a place with many chats on a network, such as a Discord server.
+type Space struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// On is true when its chats come in.
+	On bool `json:"on"`
 }
 
 // SortMembers puts the user first, then admins, then everyone by name.

@@ -23,7 +23,10 @@ export function AddAccount() {
   const networks = useStore((s) => s.networks)
   const accounts = useStore((s) => s.accounts)
   const first = Object.keys(accounts).length === 0
-  const [choosing, setChoosing] = useState<Network | null>(null)
+  const signInTo = useStore((s) => s.signInTo)
+  const [choosing, setChoosing] = useState<Network | null>(
+    signInTo ? (networks[signInTo] ?? null) : null,
+  )
   const flow = useRef<{ network: string; flowId: string } | null>(null)
   const { startLogin, cancelLogin } = useStore.getState()
 

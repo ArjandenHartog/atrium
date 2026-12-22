@@ -50,8 +50,8 @@ Atrium uses the open-source [mautrix](https://github.com/mautrix) bridgev2 conne
 | Google Messages | Supported | QR code, or Google sign-in with emoji check |
 | X | Supported | Browser sign-in or username and password |
 | Bluesky | Supported | App password |
-| Signal | Planned | |
-| Discord | Planned | |
+| Signal | Supported in a [build with Signal](docs/signal.md), not in the downloads yet | QR code |
+| Discord | Supported | QR code, browser sign-in, or email and password |
 
 "Supported" means the connector is built in and the login flow is wired up. **Early: not yet tested with real accounts on every network.** What works differs per network; the app greys out actions a network does not support.
 
@@ -115,7 +115,7 @@ Read this before you add an account.
 
 ## Documentation
 
-[API](docs/api.md) | [Architecture](docs/architecture.md) | [Adding a network](docs/adding-a-network.md) | [Sync](docs/sync.md) | [Performance](docs/performance.md) | [Privacy](docs/privacy.md) | [FAQ](docs/faq.md) | [Roadmap](ROADMAP.md)
+[API](docs/api.md) | [Architecture](docs/architecture.md) | [Adding a network](docs/adding-a-network.md) | [Signal](docs/signal.md) | [Sync](docs/sync.md) | [Performance](docs/performance.md) | [Privacy](docs/privacy.md) | [FAQ](docs/faq.md) | [Roadmap](ROADMAP.md)
 
 ## Contributing
 
