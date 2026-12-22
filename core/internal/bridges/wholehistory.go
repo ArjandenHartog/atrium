@@ -154,7 +154,9 @@ func (m *Manager) importHistory(ctx context.Context) bool {
 			}
 			left += len(todo)
 			m.showHistory(ctx, "", true)
-			m.importChats(ctx, nb, todo)
+			// First what is on this computer already, of every chat: a phone that is off must not hold it up.
+			m.importChats(ctx, nb, todo, false)
+			m.importChats(ctx, nb, todo, true)
 		}
 		if left == 0 {
 			return true
@@ -170,7 +172,7 @@ func (m *Manager) importHistory(ctx context.Context) bool {
 	return false
 }
 
-func (m *Manager) importChats(ctx context.Context, nb *netBridge, todo []*model.Chat) {
+func (m *Manager) importChats(ctx context.Context, nb *netBridge, todo []*model.Chat, askPhone bool) {
 	slots := make(chan struct{}, historyAtOnce)
 	var wg sync.WaitGroup
 	defer wg.Wait()
@@ -183,20 +185,25 @@ func (m *Manager) importChats(ctx context.Context, nb *netBridge, todo []*model.
 		wg.Add(1)
 		go func() {
 			defer func() { <-slots; wg.Done() }()
-			m.importChat(ctx, nb, chat)
+			m.importChat(ctx, nb, chat, askPhone)
 		}()
 	}
 }
 
-func (m *Manager) importChat(ctx context.Context, nb *netBridge, chat *model.Chat) {
+func (m *Manager) importChat(ctx context.Context, nb *netBridge, chat *model.Chat, askPhone bool) {
 	silent := 0
 	for ctx.Err() == nil {
-		m.showHistory(ctx, chat.Title, false)
 		here := nb.historyHere(ctx, chat)
+		if !here && !askPhone {
+			return
+		}
+		m.showHistory(ctx, chat.Title, false)
 		more, err := m.LoadHistory(ctx, chat)
 		switch {
 		case ctx.Err() != nil:
 			return
+		case err != nil && !askPhone:
+			return // the round that asks the phone tries again
 		case err == nil:
 			silent = 0
 			m.historyAnswer(true)

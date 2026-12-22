@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"maunium.net/go/mautrix/bridgev2"
+	"maunium.net/go/mautrix/id"
 
 	"github.com/IAMichan/atrium/core/internal/model"
 )
@@ -49,6 +50,35 @@ func TestTheWholeHistoryComesIn(t *testing.T) {
 	}
 	if more, err := m.LoadHistory(ctx, chat); more || err != nil {
 		t.Errorf("after the end: %v %v", more, err)
+	}
+}
+
+func TestWhatIsHereNeedsNoPhone(t *testing.T) {
+	m, client, chat, count := startPhone(t)
+	ctx := context.Background()
+	client.mu.Lock()
+	client.older = 3
+	client.mu.Unlock()
+	nb, err := m.net(chat.Network)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.importChats(ctx, nb, []*model.Chat{chat}, false)
+	if count() != 1 {
+		t.Fatalf("it asked the phone: %d messages", count())
+	}
+	portal, err := nb.br.GetPortalByMXID(ctx, id.RoomID(chat.RoomID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{`CREATE TABLE whatsapp_history_sync_message (chat_jid TEXT)`, `INSERT INTO whatsapp_history_sync_message VALUES ('` + string(portal.ID) + `')`} {
+		if _, err = nb.db.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.importChats(ctx, nb, []*model.Chat{chat}, false)
+	if count() != 4 {
+		t.Errorf("%d messages, want all 4", count())
 	}
 }
 
