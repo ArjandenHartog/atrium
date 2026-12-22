@@ -8,7 +8,7 @@ Atrium is local-first. This page says exactly what is stored where and what leav
 2. **Three things you turn on yourself:**
    - **AI helpers** (translate, summarise, transcribe a voice message). Only when you add your own key and use one of them. The text of that message or chat, or the audio of that voice message, goes to the address you set in Settings (OpenAI-compatible; your own local model on this computer or network works too). Nothing is sent otherwise.
    - **GIF search.** Only when you add your own key. What you type goes to the GIF service, and the chosen GIF is downloaded from it.
-   - **Update check.** Only when you press "Check for updates" in Settings, About. It asks GitHub for the latest release of this project and sends nothing but a request with the app version in the user agent.
+   - **Update check.** Only when you press "Check for updates" in Settings, About. It asks GitHub for the latest release of this project (or the latest betas, if you use a beta) and sends nothing but a request with the app version in the user agent.
 3. **Optional sync account.** Off unless you create one. It goes through a server you choose. That server sees encrypted records, the account name you chose, when you sign in, how large the account is and the address your requests come from (for limiting attempts; not logged). It cannot read names, settings or drafts. Network sessions, message history and attachments are not synced. See [sync.md](sync.md).
 
 That is all. There is no Atrium account you have to create, no server of ours that the app contacts, no analytics, no crash reports and no ads. The app does not load images or fonts from the internet: its content security policy only allows the local core.
