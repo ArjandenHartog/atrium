@@ -25,9 +25,21 @@ export function loadStatusSeen(): Record<string, number> {
 export function createStatusActions(
   set: Set,
   get: Get,
-): Pick<Actions, 'loadStatuses' | 'seeStatus'> {
+): Pick<Actions, 'loadStatuses' | 'readStatuses' | 'seeStatus'> {
   return {
     async loadStatuses() {
+      await get().readStatuses()
+      // Instagram only tells when it is asked. What is here already shows in the meantime.
+      set({ statusBusy: true })
+      try {
+        await getClient().refreshStatuses()
+        await get().readStatuses()
+      } finally {
+        set({ statusBusy: false })
+      }
+    },
+
+    async readStatuses() {
       const since = Date.now() - STATUS_TTL_MS
       for (const chat of Object.values(get().chats).filter(isStatusChat)) {
         let before: number | undefined
