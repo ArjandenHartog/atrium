@@ -1,3 +1,4 @@
+import { td, uiLanguage } from '@/lib/i18n'
 import { useEffect } from 'react'
 import { Logo } from '@/components/Logo'
 import { useActiveConversation } from '@/hooks/useConversations'
@@ -60,7 +61,7 @@ function CoreFailed() {
         The part that talks to your networks did not start. Your messages are still on this
         computer.
       </p>
-      {message && <code>{message}</code>}
+      {message && <code>{td(message)}</code>}
       <button className="btn primary" onClick={() => void useStore.getState().retryCore()}>
         Try again
       </button>
@@ -77,6 +78,8 @@ function SystemHooks(): null {
   useEffect(() => {
     applyTheme(theme)
     window.atrium?.setTheme(theme)
+    // Not in an older desktop shell or in the browser.
+    window.atrium?.setLanguage?.(uiLanguage)
     if (theme !== 'system') return
     return watchSystemTheme(() => {
       applyTheme('system')

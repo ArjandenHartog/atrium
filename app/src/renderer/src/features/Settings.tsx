@@ -131,6 +131,12 @@ const INDEX: SettingEntry[] = [
   { id: 'login', section: 'system', title: 'Open at login', words: 'startup autostart boot' },
   { id: 'proxy', section: 'system', title: 'Proxy', words: 'network socks vpn' },
   {
+    id: 'ui-language',
+    section: 'system',
+    title: 'Interface language',
+    words: 'dutch nederlands english taal translation',
+  },
+  {
     id: 'backup',
     section: 'system',
     title: 'Make a backup',

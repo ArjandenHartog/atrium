@@ -1,4 +1,5 @@
 import { app, Menu } from 'electron'
+import { mt } from './lang'
 
 /**
  * macOS needs an app menu for copy/paste and quit. The default "Minimize" item is replaced
@@ -31,10 +32,10 @@ export function installMenu(win: () => Electron.BrowserWindow | null, dev: boole
         ],
       },
       { role: 'editMenu' },
-      { label: 'View', submenu: view },
+      { label: mt('View'), submenu: view },
       {
-        label: 'Window',
-        submenu: [{ label: 'Minimize', click: () => win()?.minimize() }, { role: 'close' }],
+        label: mt('Window'),
+        submenu: [{ label: mt('Minimize'), click: () => win()?.minimize() }, { role: 'close' }],
       },
     ]),
   )

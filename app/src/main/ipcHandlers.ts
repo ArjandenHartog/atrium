@@ -13,6 +13,7 @@ import { aiChat, aiTranscribe } from './ai'
 import { makeBackup, restoreBackup } from './backup'
 import type { CoreSupervisor } from './core'
 import type { DesktopSettingsStore } from './desktop'
+import { mt, setLanguage } from './lang'
 import { downloadGif, searchGifs } from './giphy'
 import { openLoginWindow } from './loginWindow'
 import { saveMedia } from './saveMedia'
@@ -116,6 +117,9 @@ export function registerIpc(deps: IpcDeps): void {
   listen(IPC.setTheme, (_event, mode: unknown) => {
     if (mode === 'system' || mode === 'light' || mode === 'dark') nativeTheme.themeSource = mode
   })
+  listen(IPC.setLanguage, (_event, language: unknown) => {
+    if (language === 'en' || language === 'nl') setLanguage(language)
+  })
   listen(IPC.openChatWindow, (_event, key: unknown) => {
     if (isString(key, 500) && key) windows.openChat(key)
   })
@@ -147,10 +151,10 @@ export function registerIpc(deps: IpcDeps): void {
       if (needed) {
         const options = {
           type: 'question' as const,
-          title: 'Confirm settings change',
-          message: 'Change this setting?',
-          detail: needed.lines.join('\n'),
-          buttons: ['Cancel', 'Change'],
+          title: mt('Confirm settings change'),
+          message: mt('Change this setting?'),
+          detail: needed.lines.map((l) => mt(l.text, l.value)).join('\n'),
+          buttons: [mt('Cancel'), mt('Change')],
           defaultId: 0,
           cancelId: 0,
           noLink: true,

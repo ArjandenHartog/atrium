@@ -74,7 +74,7 @@ export function AddAccount() {
           {choosing.login_flows.map((f, i) => (
             <button key={f.id} onClick={() => begin(choosing.id, f.id)}>
               <b>
-                {f.name}
+                {tidy(f.name)}
                 {i === 0 && <em>Recommended</em>}
               </b>
               <span>{tidy(f.description)}</span>

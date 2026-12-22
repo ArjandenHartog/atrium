@@ -2,6 +2,7 @@ import { resolve } from 'node:path'
 import react from '@vitejs/plugin-react'
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import type { Plugin } from 'vite'
+import { i18n } from './i18n/plugin.mts'
 import { buildCsp } from './src/shared/csp'
 
 const alias = {
@@ -31,7 +32,7 @@ export default defineConfig({
   preload: { plugins: [externalizeDepsPlugin()], resolve: { alias } },
   renderer: {
     build: { minify: true },
-    plugins: [react(), cspMeta()],
+    plugins: [i18n(), react(), cspMeta()],
     resolve: { alias },
   },
 })

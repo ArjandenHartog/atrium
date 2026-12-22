@@ -4,9 +4,10 @@ import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { dialog, net, type BrowserWindow } from 'electron'
 import type { BackupParams, BackupResult, CoreConnection } from '../shared/ipc'
+import { locale, mt } from './lang'
 import { backupName, passwordProblem } from './util/backup'
 
-const FILTERS = [{ name: 'Atrium backup', extensions: ['atrium-backup'] }]
+const filters = () => [{ name: mt('Atrium backup'), extensions: ['atrium-backup'] }]
 
 function needCore(core: CoreConnection | null): CoreConnection {
   if (!core) throw new Error('Atrium is still starting. Try again in a moment.')
@@ -35,7 +36,7 @@ export async function makeBackup(
   const problem = passwordProblem(p?.password)
   if (problem || !p) throw new Error(problem ?? 'Type a password.')
   const core = needCore(connection)
-  const options = { defaultPath: backupName(new Date()), filters: FILTERS }
+  const options = { defaultPath: backupName(new Date()), filters: filters() }
   const chosen = parent
     ? await dialog.showSaveDialog(parent, options)
     : await dialog.showSaveDialog(options)
@@ -77,7 +78,7 @@ export async function restoreBackup(
 ): Promise<boolean> {
   if (typeof password !== 'string' || !password) throw new Error('Type the password first.')
   const core = needCore(connection)
-  const pick = { properties: ['openFile' as const], filters: FILTERS }
+  const pick = { properties: ['openFile' as const], filters: filters() }
   const chosen = parent
     ? await dialog.showOpenDialog(parent, pick)
     : await dialog.showOpenDialog(pick)
@@ -101,12 +102,17 @@ export async function restoreBackup(
   const info = (await response.json()) as { made_at: number; media: boolean }
   const question = {
     type: 'warning' as const,
-    title: 'Restore a backup',
-    message: `Replace everything in Atrium with the backup of ${new Date(info.made_at).toLocaleString()}?`,
-    detail: `Your chats and accounts go back to that moment${
-      info.media ? '' : '; it has no photos and files, so the ones here stay'
-    }. What is here now is kept in a “before-restore” folder in the data folder.`,
-    buttons: ['Cancel', 'Restore'],
+    title: mt('Restore a backup'),
+    message: mt(
+      'Replace everything in Atrium with the backup of {0}?',
+      new Date(info.made_at).toLocaleString(locale()),
+    ),
+    detail: [
+      mt('Your chats and accounts go back to that moment.'),
+      ...(info.media ? [] : [mt('The backup has no photos and files, so the ones here stay.')]),
+      mt('What is here now is kept in a “before-restore” folder in the data folder.'),
+    ].join(' '),
+    buttons: [mt('Cancel'), mt('Restore')],
     defaultId: 0,
     cancelId: 0,
     noLink: true,

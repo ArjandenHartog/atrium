@@ -14,7 +14,14 @@
     "esModuleInterop": true,
     "resolveJsonModule": true,
     "noEmit": true,
+    "allowImportingTsExtensions": true,
     "composite": false
   },
-  "include": ["electron.vite.config.mts", "src/main/**/*", "src/preload/**/*", "src/shared/**/*"]
+  "include": [
+    "i18n/**/*",
+    "electron.vite.config.mts",
+    "src/main/**/*",
+    "src/preload/**/*",
+    "src/shared/**/*"
+  ]
 }

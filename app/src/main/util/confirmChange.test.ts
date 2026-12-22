@@ -13,7 +13,9 @@ const base: DesktopSettings = {
 describe('confirmationFor', () => {
   it('asks for a new proxy and shows its host, not its password', () => {
     const c = confirmationFor(base, { proxy: 'http://user:secret@proxy.example.net:3128' })
-    expect(c?.lines).toEqual(['Send all Atrium traffic through the proxy proxy.example.net:3128.'])
+    expect(c?.lines).toEqual([
+      { text: 'Send all Atrium traffic through the proxy {0}.', value: 'proxy.example.net:3128' },
+    ])
     expect(JSON.stringify(c)).not.toContain('secret')
   })
   it('does not ask when the proxy is unchanged or removed', () => {

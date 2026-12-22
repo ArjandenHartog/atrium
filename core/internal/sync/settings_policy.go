@@ -31,7 +31,7 @@ var prefKinds = map[string]int{
 	"notifications": kindBool, "notificationPreview": kindBool, "sound": kindString, "quietUntil": kindNumber,
 	"hideReceipts": kindBool, "hideTyping": kindBool, "hideDeleted": kindBool, "mirror": kindBool,
 	"undoSend": kindNumber, "hotkeys": kindStringMap, "aiModel": kindString, "transcribeModel": kindString,
-	"language": kindString,
+	"language": kindString, "uiLanguage": kindString,
 }
 
 var (

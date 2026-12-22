@@ -4,6 +4,7 @@ import { IPC } from '../shared/ipc'
 import { CoreSupervisor } from './core'
 import { DesktopSettingsStore } from './desktop'
 import { registerIpc } from './ipcHandlers'
+import { onLanguage } from './lang'
 import { installMenu } from './menu'
 import { proxyLogin } from './proxy'
 import { APP_ORIGIN, registerAppScheme, serveApp } from './protocol'
@@ -77,7 +78,9 @@ if (!app.requestSingleInstanceLock()) {
     hardenDefaultSession(!!devOrigin, origins)
     serveApp(join(__dirname, '../renderer'))
     registerIpc({ core, windows, desktop, secrets: new Secrets(), updates, origins })
-    installMenu(() => windows.mainWindow, !!devOrigin)
+    const menu = (): void => installMenu(() => windows.mainWindow, !!devOrigin)
+    menu()
+    onLanguage(menu)
     await windows.loadState()
     // The proxy must be known before the core starts.
     await desktop.start()

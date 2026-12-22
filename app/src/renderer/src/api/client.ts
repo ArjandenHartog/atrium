@@ -1,3 +1,4 @@
+import { td } from '@/lib/i18n'
 import type { StreamEvent } from './types'
 
 export type { AtriumClient } from './http'
@@ -8,7 +9,7 @@ export class ApiError extends Error {
     readonly code: string,
     message: string,
   ) {
-    super(message)
+    super(td(message))
     this.name = 'ApiError'
   }
 }

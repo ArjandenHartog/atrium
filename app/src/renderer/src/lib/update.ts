@@ -1,3 +1,4 @@
+import { td } from '@/lib/i18n'
 import type { UpdateState } from '@shared/ipc'
 
 type Reason = Extract<UpdateState, { status: 'available' }>['reason']
@@ -31,7 +32,7 @@ export function updateText(state: UpdateState): string {
     case 'available':
       return `Version ${state.version} is available. ${MANUAL_HINTS[state.reason]}`
     case 'error':
-      return state.message
+      return td(state.message)
   }
 }
 

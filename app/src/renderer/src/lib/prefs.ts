@@ -1,5 +1,6 @@
 import type { ThemeMode } from '@shared/ipc'
 import { DEFAULT_ACCENT } from './palette'
+import type { UiLanguage } from './i18n'
 import type { SoundId } from './sound'
 
 export interface Snippet {
@@ -71,7 +72,10 @@ export interface Prefs {
   aiUrl: string
   aiModel: string
   transcribeModel: string
+  /** Language of AI answers. */
   language: string
+  /** Language of the interface; a change reloads the window. */
+  uiLanguage: UiLanguage
 }
 
 const KEY = 'atrium.prefs'
@@ -112,6 +116,7 @@ export const defaultPrefs: Prefs = {
   aiModel: 'gpt-4o-mini',
   transcribeModel: 'whisper-1',
   language: 'English',
+  uiLanguage: 'system',
 }
 
 export interface Privacy {

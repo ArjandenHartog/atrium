@@ -75,6 +75,14 @@ To work on the UI without the core, run `cd app && npm run dev:web` for the mock
 - The UI must not know Matrix. It only knows the domain model from the local API.
 - Keep interactions under 100 ms. Do not block the main thread.
 
+## Translations
+
+Write texts in English where they are used; do not wrap them. While the app is built, `app/i18n` replaces every text that is in `app/src/renderer/src/locales/nl.json` by a lookup. A text that is not in there shows in English, so nothing breaks when you add one.
+
+- `npm run i18n` (in `app/`) lists what has no translation yet, including things that are not texts, such as class names. Leave those out.
+- `{0}` stands for a value: `` `Archived ${title}` `` is the key `Archived {0}`.
+- Text from the core or a network goes through `td()` in `lib/i18n.ts` where it is shown.
+
 ## Commits and pull requests
 
 - Use [Conventional Commits](https://www.conventionalcommits.org/): `feat(core): ...`, `fix(app): ...`, `docs: ...`, `chore: ...`.
