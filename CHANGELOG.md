@@ -63,6 +63,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Updating on Windows shows a window with its progress instead of nothing, and Atrium opens again by itself when it is done, also after an update that went in when you quit. It takes less than half as long, and an old version started in the meantime says so and steps aside instead of holding the update up for minutes.
+- When several newer versions came out, Restart to update installs the newest one at once, instead of one after another.
 - "Copy text" and the other copy buttons work again in the desktop app. They always said "Could not copy".
 - Slack: signing in on the website comes first now, and a captcha that expired or failed in the sign-in window makes room for a new one instead of staying stuck.
 - With two accounts on one network in the same group, a message from the one no longer shows up as your own in the chat of the other. It counts as unread and sends a notification again, and the member list shows the other account as a member.
