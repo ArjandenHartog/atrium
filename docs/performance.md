@@ -113,23 +113,48 @@ chat 28 ms, a keystroke 8 ms, thread scrolling 94 fps.
   MB and 91 MB, JS heap 8 to 9 MB, 1,055 DOM nodes: no growth.
 - **Archive all read** is one request, `PATCH /v1/chats` (see api.md).
 
+## Round 3
+
+Measured on the account above with production builds, before and after, on one machine and with the
+same script (60 Hz screen, so a frame is 16.7 ms).
+
+| What | Before | After |
+| --- | --- | --- |
+| 500 messages in 10 s: worst frame | 184 ms | 17 ms |
+| Open a chat to painted (median) | 73 ms | 38 ms |
+| Keystroke in the composer, script time | 5.6 ms | 1.3 ms |
+| Open the command bar | 42 ms | 29 ms |
+
+- **Notification sound**: the first one made an `AudioContext`, which waits for the audio device
+  and froze the window for 200 to 300 ms. It is now a small WAV played by an audio element, at most
+  one every 250 ms.
+- **Conversations** are built once and reused until one of their chats, their contact, or a mute or
+  snooze that ends changes (`lib/merge.ts`). One message rebuilds one conversation, and only its row
+  renders. The open chat, the badge and the inbox each follow only what they show.
+- **Opening a chat** starts loading its messages when the mouse button goes down. A page of messages
+  is merged in one pass and messages that did not change keep their object.
+- **Composer** grows with `field-sizing` instead of measuring its height on every key.
+- **Networks start behind the API**: the core is ready once its database is open. A request that
+  needs a network waits for that network. The app shows the first 100 chats and loads the rest, the
+  networks and the suggestions after that. On a warm machine this hardly changes the start (518 to
+  492 ms, within the noise); it matters when a network is slow to start.
+- `perf.mjs` measured opening a chat against the chat that was already open; it now waits for the
+  new one, so its number is higher than in the older tables.
+
 ## Known gaps
 
 - Searching one letter costs about 90 to 120 ms, because most messages match; `perf.mjs` saw
   54 to 69 ms for the slowest of five ordinary queries against the 50 ms budget.
-- The renderer loads at most ten pages of 200 chats per tab (2,000), so on 5,000 chats the rest only
-  appears through search.
 - A thumbnail of an animated GIF or WebP is not made (the original is served).
 
 ## Renderer, second round
 Each item has a measurement behind it.
 
 1. (Done by the coordinator: transitions at 0s under reduced motion.)
-2. `features/CommandPalette.tsx`: `known = new Set(all.flatMap(...))` is rebuilt on every
-   keystroke over all chats (a few ms at 5,000); memoise it next to `index`.
-3. `features/Inbox.tsx`: `counts` runs four full filter passes whenever `all` changes (every
-   incoming message); one loop would do. `focusKey` builds a key array to call `includes`.
+2. Done in round 3: `known` in `features/CommandPalette.tsx` is made once per chat list.
+3. Done in round 3: `counts` in `features/Inbox.tsx` is one loop and `focusKey` builds no array.
 4. Done: failed avatar URLs are remembered (`components/Avatar.tsx`).
 5. Done in this pass: `hooks/useConversations.ts` shares one `buildConversations` result among
    the Rail, Inbox, palette and conversation hooks instead of one per hook.
-6. For area B: `features/thread-parts/Attachments.tsx` (photo bubbles and link-preview images, lines near 200) and `MessageRow` still load full-size photos in the timeline; pass the displayed width, `getClient().mediaUrl(a.url, width)`, and keep the full URL for the viewer and downloads. Only the viewer needs the original.
+6. Done: the timeline asks for photos at the width it shows them (`thread-parts/Attachments.tsx`);
+   only the viewer and downloads use the original.

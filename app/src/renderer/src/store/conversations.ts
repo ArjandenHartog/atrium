@@ -22,6 +22,7 @@ type ConversationActions = Pick<
   | 'clearHighlight'
   | 'adoptChats'
   | 'loadTimeline'
+  | 'preloadTimeline'
   | 'loadOlder'
   | 'markConversationRead'
   | 'loadReceipts'
@@ -207,6 +208,10 @@ export function createConversationActions(set: Set, get: Get): ConversationActio
           },
         }))
       }
+    },
+
+    preloadTimeline(key) {
+      if (!get().timelines[key]) void get().loadTimeline(key)
     },
 
     async loadOlder(key) {

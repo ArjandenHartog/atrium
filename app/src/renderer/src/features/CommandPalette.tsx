@@ -248,6 +248,8 @@ export function CommandPalette() {
     [all],
   )
 
+  const known = useMemo(() => new Set(all.flatMap((c) => c.chatIds)), [all])
+
   const word = /\S*$/.exec(text)?.[0] ?? ''
   const addChip = (chip: Chip): void => {
     setChips((prev) => [...prev, chip])
@@ -401,7 +403,6 @@ export function CommandPalette() {
         if (jumps.length >= MAX_JUMPS) break
         if (needles.every((n) => words.some((w) => w.startsWith(n)))) jumps.push(jumpRow(c))
       }
-      const known = new Set(all.flatMap((c) => c.chatIds))
       for (const chat of search.chats.filter((c) => !known.has(c.id)).slice(0, MAX_JUMPS)) {
         jumps.push({
           id: `chat:${chat.id}`,
@@ -549,6 +550,7 @@ export function CommandPalette() {
     query,
     all,
     index,
+    known,
     active,
     search,
     hints,
