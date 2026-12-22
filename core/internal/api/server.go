@@ -122,6 +122,7 @@ type Server struct {
 	tickets ticketBox
 
 	agentRequests *agent.Requests
+	appCalls      appCallbox
 	beeper        *beeper.Importer
 }
 
@@ -241,8 +242,8 @@ func (s *Server) Handler() http.Handler {
 
 // guard enforces the three access rules: loopback Host (against DNS
 // rebinding), a known Origin when there is one, and the bearer token.
-func (s *Server) guard(next http.Handler) http.Handler {
-	agents := s.agentHandler()
+func (s *Server) guard(api *http.ServeMux) http.Handler {
+	agents := s.agentHandler(api)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host := r.Host
 		if h, _, err := net.SplitHostPort(host); err == nil {
@@ -268,7 +269,7 @@ func (s *Server) guard(next http.Handler) http.Handler {
 				return
 			}
 		}
-		next := next
+		var next http.Handler = api
 		if s.fromAgent(r) {
 			next = agents
 		} else if !s.authorized(r) {
