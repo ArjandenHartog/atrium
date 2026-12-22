@@ -24,6 +24,7 @@ import (
 	"github.com/IAMichan/atrium/core/internal/store"
 	"github.com/IAMichan/atrium/core/internal/sync"
 	"github.com/IAMichan/atrium/core/internal/version"
+	"github.com/IAMichan/atrium/core/internal/webhost"
 )
 
 // AppOrigin is the origin of the packaged desktop app.
@@ -101,6 +102,8 @@ type Options struct {
 	Hub       *events.Hub
 	Backend   Backend
 	Scheduler Scheduler
+	// WebHost carries requests to the web clients that the desktop app runs; nil when there are none.
+	WebHost *webhost.Host
 	// Sync is the optional account and sync engine; nil when not available.
 	Sync *sync.Engine
 	// Agent is the switch for AI agents; nil when not available.
@@ -228,6 +231,7 @@ func (s *Server) Handler() http.Handler {
 	route("POST /v1/restore", s.restoreBackup)
 	route("DELETE /v1/restore", s.dropRestore)
 	s.syncRoutes(route)
+	s.webHostRoutes(route)
 	s.agentRoutes(route)
 	s.importRoutes(route)
 	mux.HandleFunc("GET /v1/media/{id}", s.serveMedia)

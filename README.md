@@ -90,6 +90,7 @@ You also get snooze, reminders, labels, scheduled send, undo send, voice notes, 
 | <img alt="" src="docs/images/networks/x.svg" width="24"> | **X** | Browser, or username and password |
 | <img alt="" src="docs/images/networks/bluesky.svg" width="24"> | **Bluesky** | App password |
 | <img alt="" src="docs/images/networks/discord.svg" width="24"> | **Discord** | QR code, browser, or email and password |
+| <img alt="" src="docs/images/networks/snapchat.svg" width="24"> | **Snapchat** | Browser. Shows photos and voice messages, sends text only, [through Snapchat for Web](docs/faq.md#how-does-snapchat-work) |
 | <img alt="" src="docs/images/networks/signal.svg" width="24"> | **Signal** | QR code |
 
 All of these are in the installers. A core you build yourself needs [an extra step](docs/signal.md) for Signal. Not every network has been tested with real accounts yet. Something not working? [Report a network problem](https://github.com/IAMichan/atrium/issues/new?template=network_problem.yml).
