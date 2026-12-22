@@ -42,6 +42,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Discord: sign in with a QR code, the website, or email and password. Direct messages come in by themselves; you choose which servers do, and their channels start under Low priority.
 - Signal. The installers have it; a core you build with `make core` stays pure Go and lists it as planned, see [docs/signal.md](docs/signal.md) for the build with Signal.
 - Send to T3 Code, when it is on your computer: puts messages, with your question and their files, in the message box of the thread you had open last, another one or a new one. The middle mouse button on a message, or the button next to it, does it at once for the thread you had open last. Nothing is sent until you do that there.
+- Photos and videos sent one after the other show as one album.
+- Click a reaction to see who reacted with what, with a tab per emoji.
+- A PDF opens in a window of its own, with zoom, search and print. Saving it is the button next to it.
+- The lines beside a chat are whole talks now, with what each was about, the message that says most, and how many messages, photos and links are in it. Worked out on your own computer.
 - Older messages come in by themselves when you scroll up, without a button.
 - All of WhatsApp (Numbers page): adds the older messages that WhatsApp already gave this computer. For everything before that Atrium can ask your phone, chat by chat, after you say so: WhatsApp then shows a notification on your phone for every 50 messages. Both go on after a restart. Photos and files from more than a month ago come when you look at them.
 - Numbers: how much you wrote with each person and group, per year or in all, with who starts, how fast you answer, your hours and your emoji. And a Wrapped of the year. Everything is counted on your own computer.

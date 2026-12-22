@@ -815,21 +815,29 @@
   display: grid;
   grid-template-columns: repeat(6, 1fr);
   gap: 2px;
-  width: 300px;
+  width: 360px;
   max-width: 100%;
   overflow: hidden;
   border-radius: var(--r-lg);
 }
 
-.media-grid .media {
+.media-grid .cell {
   grid-column: span 2;
   aspect-ratio: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.media-grid .cell > * {
+  width: 100% !important;
+  height: 100%;
+  aspect-ratio: auto !important;
   border-radius: 0;
 }
 
-.media-grid.n2 .media,
-.media-grid.n4 .media,
-.media-grid.n5 .media:nth-child(-n + 2) {
+.media-grid.n2 .cell,
+.media-grid.n4 .cell,
+.media-grid.n5 .cell:nth-child(-n + 2) {
   grid-column: span 3;
 }
 
@@ -838,13 +846,13 @@
   grid-template-rows: 1fr 1fr;
 }
 
-.media-grid.n3 .media {
+.media-grid.n3 .cell {
   grid-column: auto;
   aspect-ratio: auto;
   min-height: 0;
 }
 
-.media-grid.n3 .media:first-child {
+.media-grid.n3 .cell:first-child {
   grid-row: span 2;
   aspect-ratio: 1;
 }
@@ -1424,6 +1432,94 @@
 .file-missing[data-state='failed'] .file-text,
 .file-missing[data-state='low_disk'] .file-text {
   flex: 1 1 180px;
+}
+
+/* A PDF opens; next to it is saving it. */
+.file-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+}
+
+.file-row .file {
+  min-width: 0;
+}
+
+/* Who reacted with what */
+.who-reacted {
+  width: 288px;
+  padding: 6px;
+}
+
+.who-tabs {
+  display: flex;
+  gap: 2px;
+  overflow-x: auto;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+  scrollbar-width: none;
+}
+
+.who-tabs button {
+  flex-shrink: 0;
+  padding: 5px 9px;
+  border-radius: var(--r-md);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.who-tabs button:hover {
+  background: var(--hover);
+}
+
+.who-tabs button[aria-selected='true'] {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.who-list {
+  max-height: 280px;
+  margin: 0;
+  padding: 4px 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.who-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+}
+
+.who-list bdi,
+.who-me {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+}
+
+.who-me b {
+  display: block;
+  font-weight: 500;
+}
+
+.who-me small {
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+
+.who-me:hover:not(:disabled) small {
+  color: var(--danger);
+}
+
+.who-emoji {
+  font-size: 18px;
+}
+
+.who-add {
+  border-top: 1px solid var(--border);
 }
 
 /* The colour of the account a chat is on, beside the network wherever that is shown. */
