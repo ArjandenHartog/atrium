@@ -8,6 +8,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- Select several chats and mark them as read, mute or archive them at once: Ctrl or Cmd click, Shift click for a range, X, or Select in the menu of a chat. Esc ends the selection.
+- Hold Ctrl or Cmd to see which number opens which of the first nine chats.
+- Drop files on a chat in the inbox: it opens with the files in the message field. Nothing is sent until you do.
+- Long messages are folded, with Show more for the rest. A search hit opens them by itself.
+- Chats you have read are quieter in the inbox, and the message field has its text on top and its buttons below. Compact keeps it on one line.
 - Esc closes the open chat, also from the message field. What you typed stays as a draft.
 - What's new: every beta and release lists what changed in it, on GitHub and in Settings, About. The app has the list with it, so it works offline.
 - Status updates have their own page, with a full-window viewer, instead of a chat in the inbox. Looking at one tells nobody.
