@@ -583,6 +583,10 @@ type HistoryImport struct {
 	Done  int `json:"done"`
 	// Messages is how many messages of these networks are here now.
 	Messages int `json:"messages"`
+	// Waiting is how many are on this computer but not in a chat yet; those need no phone.
+	Waiting int `json:"waiting"`
+	// AskPhone says whether the running import asks the phone too.
+	AskPhone bool `json:"ask_phone,omitempty"`
 	// Chat is the title of the chat that is being read.
 	Chat string `json:"chat,omitempty"`
 }

@@ -110,17 +110,30 @@ function Tile({ label, value }: { label: string; value: string }) {
 function ImportCard({ history: h }: { history: HistoryImport }) {
   const [busy, setBusy] = useState(false)
   const on = h.state === 'running' || h.state === 'phone' || h.state === 'offline'
-  const set = (run: boolean): void => {
+  const set = (run: boolean, askPhone = false): void => {
     setBusy(true)
     getClient()
-      .setHistoryImport(run)
+      .setHistoryImport(run, askPhone)
       .then((next) => useStore.setState({ history: next }))
       .catch(() => useStore.getState().showToast('Could not start the import', { tone: 'error' }))
       .finally(() => setBusy(false))
   }
+  const askPhone = (): void =>
+    useStore.getState().openDialog({
+      type: 'confirm',
+      title: 'Ask your phone for the rest?',
+      text: 'WhatsApp shows “sync complete” on your phone for every 50 messages, so expect hundreds of notifications. Best done at night, with notifications of WhatsApp off. It can take hours, and you can pause it here.',
+      action: 'Ask my phone',
+      run: () => set(true, true),
+    })
   const line = {
-    idle: 'Atrium asks your phone for everything it has, chat by chat. Photos and files come when you look at them.',
-    running: 'Leave Atrium open and your phone on the internet. This can take hours.',
+    idle:
+      h.waiting > 0
+        ? 'There are older messages on this computer that are not in your chats yet. Adding them does not touch your phone.'
+        : 'What WhatsApp gave this computer is in your chats. Your phone may have more, from before that.',
+    running: h.ask_phone
+      ? 'Leave Atrium open and your phone on the internet. This can take hours.'
+      : 'Adding what is on this computer. This takes a few minutes.',
     phone: 'Your phone does not answer. Open WhatsApp on it; Atrium tries again by itself.',
     offline: 'WhatsApp is not connected. Atrium goes on when it is.',
     done: 'Everything your phone has is here.',
@@ -132,15 +145,20 @@ function ImportCard({ history: h }: { history: HistoryImport }) {
           <h2>All of WhatsApp</h2>
           <p>{line}</p>
         </div>
-        {h.state !== 'done' && (
-          <button
-            type="button"
-            className={on ? 'btn' : 'btn primary'}
-            disabled={busy}
-            onClick={() => set(!on)}
-          >
-            {on ? 'Pause' : h.done > 0 ? 'Go on' : 'Get everything'}
+        {on ? (
+          <button type="button" className="btn" disabled={busy} onClick={() => set(false)}>
+            Pause
           </button>
+        ) : h.waiting > 0 ? (
+          <button type="button" className="btn primary" disabled={busy} onClick={() => set(true)}>
+            Add them
+          </button>
+        ) : (
+          h.state !== 'done' && (
+            <button type="button" className="btn" disabled={busy} onClick={askPhone}>
+              Ask my phone…
+            </button>
+          )
         )}
       </div>
       <progress max={h.chats} value={h.done} aria-label="Chats that are complete" />
