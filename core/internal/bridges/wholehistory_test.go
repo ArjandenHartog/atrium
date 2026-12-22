@@ -35,7 +35,7 @@ func TestTheWholeHistoryComesIn(t *testing.T) {
 	if st, err := m.HistoryImport(ctx); err != nil || st.State != model.HistoryIdle || st.Chats != 1 || st.Done != 0 {
 		t.Fatalf("before: %+v %v", st, err)
 	}
-	if err := m.SetHistoryImport(ctx, true); err != nil {
+	if err := m.SetHistoryImport(ctx, true, true); err != nil {
 		t.Fatal(err)
 	}
 	st := eventually(t, "the end", func() (model.HistoryImport, bool) {
@@ -82,10 +82,28 @@ func TestWhatIsHereNeedsNoPhone(t *testing.T) {
 	}
 }
 
+func TestThePhoneIsOnlyAskedAfterAYes(t *testing.T) {
+	m, client, _, count := startPhone(t)
+	ctx := context.Background()
+	client.mu.Lock()
+	client.older = 3
+	client.mu.Unlock()
+	if err := m.SetHistoryImport(ctx, true, false); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the end of the local import", func() (bool, bool) {
+		st, _ := m.HistoryImport(ctx)
+		return true, st.State == model.HistoryIdle
+	})
+	if flag, _ := m.store.CoreState(ctx, historyFlag); count() != 1 || flag != "" {
+		t.Errorf("%d messages, flag %q", count(), flag)
+	}
+}
+
 func TestTheImportGoesOnAfterARestart(t *testing.T) {
 	m, client, _, count := startPhone(t)
 	ctx := context.Background()
-	if err := m.store.SetCoreState(ctx, historyFlag, "1"); err != nil {
+	if err := m.store.SetCoreState(ctx, historyFlag, historyAll); err != nil {
 		t.Fatal(err)
 	}
 	client.mu.Lock()
@@ -102,10 +120,10 @@ func TestTheImportCanBeStopped(t *testing.T) {
 	client.mu.Lock()
 	client.older = 1000
 	client.mu.Unlock()
-	if err := m.SetHistoryImport(ctx, true); err != nil {
+	if err := m.SetHistoryImport(ctx, true, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.SetHistoryImport(ctx, false); err != nil {
+	if err := m.SetHistoryImport(ctx, false, false); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "it to stop", func() (bool, bool) {

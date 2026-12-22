@@ -255,7 +255,8 @@ export function createHttpClient({ baseUrl, token, mediaToken }: CoreConnection)
     /** Gets new Instagram stories; WhatsApp sends its updates by itself. Can take a while. */
     refreshStatuses: () => post<void>('/v1/statuses/refresh'),
     historyImport: () => get<HistoryImport>('/v1/history'),
-    setHistoryImport: (run: boolean) => post<HistoryImport>('/v1/history', { run }),
+    setHistoryImport: (run: boolean, askPhone = false) =>
+      post<HistoryImport>('/v1/history', { run, ask_phone: askPhone }),
     chatStats: (ids: string[]) =>
       get<Stats>(`/v1/stats/chats?${new URLSearchParams(ids.map((id) => ['chat_id', id]))}`),
     yearStats: (year: number) => get<YearStats>(`/v1/stats/years/${year}`),

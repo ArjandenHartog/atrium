@@ -618,6 +618,10 @@ export interface HistoryImport {
   chats: number
   done: number
   messages: number
+  /** On this computer, but not in a chat yet. */
+  waiting: number
+  /** The running import asks the phone too. */
+  ask_phone?: boolean
   chat?: string
 }
 
