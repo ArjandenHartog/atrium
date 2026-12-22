@@ -151,6 +151,15 @@ var slowIndexes = []struct{ name, ddl string }{
 	{"messages_txn", `CREATE INDEX IF NOT EXISTS messages_txn ON messages(chat_id, client_txn_id) WHERE client_txn_id <> ''`},
 }
 
+// viewOnceRepair turns view-once messages that an earlier version stored as a long notice into the
+// kind they have now. It is no numbered migration: it changes no table, so the database still opens
+// in that earlier version. The search index finds the rows, and there are none the second time.
+const viewOnceRepair = `
+UPDATE messages SET kind = 'view_once', text = 'View-once message', html = ''
+WHERE rowid IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH '"a view once message"')
+	AND kind = 'notice'
+	AND (text LIKE 'You received a view once message%' OR text LIKE 'You sent a view once message%')`
+
 func (s *Store) startBackground() {
 	var have int
 	_ = s.w.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = 'messages_ts'`).Scan(&have)
@@ -160,6 +169,7 @@ func (s *Store) startBackground() {
 	s.bg.Add(1)
 	go func() {
 		defer s.bg.Done()
+		_, _ = s.w.ExecContext(ctx, viewOnceRepair)
 		for _, ix := range slowIndexes {
 			if ctx.Err() != nil {
 				return
@@ -419,14 +429,6 @@ ALTER TABLE accounts ADD COLUMN custom_name TEXT NOT NULL DEFAULT '';
 	// Found by the query plan test: loading the identities of a page of contacts scanned the table.
 	`
 CREATE INDEX IF NOT EXISTS identities_contact ON identities(contact_id);
-`,
-	// View-once messages were stored as a long notice; they are a kind of their own now.
-	// The search index finds them, so this is quick on a large database too.
-	`
-UPDATE messages SET kind = 'view_once', text = 'View-once message', html = ''
-WHERE rowid IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH '"a view once message"')
-	AND kind = 'notice'
-	AND (text LIKE 'You received a view once message%' OR text LIKE 'You sent a view once message%');
 `,
 }
 
