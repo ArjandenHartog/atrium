@@ -32,13 +32,15 @@ let queuedIds = new Set<string>()
 let flushScheduled = false
 
 const CHAT_PAGE = 200
+/** What the first screen needs; the rest of the first load fills in around it. */
+const FIRST_SCREEN = 100
 /** Enough to fill the inbox at once; the rest follows without holding up the window. */
 const FIRST_PAGES = 3
 
 interface ChatSnapshot {
   chats: Chat[]
   /** Where each list goes on after the first pages. */
-  rest: { filter: ChatFilter; cursor: string }[]
+  rest: { filter: ChatFilter; cursor?: string }[]
 }
 
 async function fetchFirstChats(client: AtriumClient): Promise<ChatSnapshot> {
@@ -60,12 +62,12 @@ async function fetchFirstChats(client: AtriumClient): Promise<ChatSnapshot> {
 async function fetchOtherChats(client: AtriumClient, rest: ChatSnapshot['rest']): Promise<Chat[]> {
   const chats: Chat[] = []
   for (const { filter, cursor } of rest) {
-    let next: string | undefined = cursor
-    while (next) {
+    let next = cursor
+    do {
       const result = await client.chats({ filter, cursor: next, limit: CHAT_PAGE })
       chats.push(...result.chats)
       next = result.next_cursor === next ? undefined : result.next_cursor
-    }
+    } while (next)
   }
   return chats
 }
@@ -95,6 +97,55 @@ export function createConnectionActions(set: Set, get: Get): ConnectionActions {
     flushScheduled = true
     requestAnimationFrame(flushEvents)
     setTimeout(flushEvents, 50)
+  }
+
+  /**
+   * The window shows the newest chats as soon as they are there. Older chats, and the networks
+   * (which can still be starting), come in behind it.
+   */
+  async function firstLoad(client: AtriumClient): Promise<void> {
+    const behind = Promise.all([
+      client.networks().then((list) => set({ networks: indexById(list) })),
+      client.suggestions().then((suggestions) => set({ suggestions })),
+      client.health().then((health) => set({ health })),
+      Promise.all([client.reminders(), client.scheduled()]).then(([reminders, scheduled]) => {
+        flushEvents()
+        set({ reminders: indexById(reminders), scheduled: indexById(scheduled) })
+        set((s) => applyEvents(s, duringLoad))
+      }),
+    ])
+    behind.catch(() => undefined) // reported by the await below, also when the chats fail first
+    const [accounts, first, contacts, labels] = await Promise.all([
+      client.accounts(),
+      client.chats({ filter: 'inbox', limit: FIRST_SCREEN }),
+      client.contacts(),
+      client.labels(),
+    ])
+    flushEvents() // events seen before the snapshot must not land on top of it
+    set((s) => ({
+      accounts: indexById(accounts),
+      chats: { ...s.chats, ...indexById(first.chats) },
+      contacts: indexById(contacts),
+      labels: indexById(labels),
+      loaded: true,
+      loadError: null,
+    }))
+    set((s) => applyEvents(s, duringLoad))
+    const openWanted = (): void => {
+      const { activeKey, soloKey, timelines } = get()
+      const key = activeKey ?? soloKey
+      if (key && !timelines[key]) get().openConversation(key)
+    }
+    openWanted()
+
+    const rest: ChatSnapshot['rest'] = [{ filter: 'later' }]
+    if (first.next_cursor) rest.unshift({ filter: 'inbox', cursor: first.next_cursor })
+    const older = await fetchOtherChats(client, rest)
+    flushEvents()
+    get().adoptChats(older)
+    set((s) => applyEvents(s, duringLoad))
+    openWanted() // a window for one chat can be waiting for an older one
+    await behind
   }
 
   async function startSession(client: AtriumClient, token: string): Promise<void> {
@@ -180,6 +231,10 @@ export function createConnectionActions(set: Set, get: Get): ConnectionActions {
       const client = getClient()
       loadsInFlight += 1
       try {
+        if (!get().loaded) {
+          await firstLoad(client)
+          return
+        }
         const [
           networks,
           accounts,
@@ -201,13 +256,9 @@ export function createConnectionActions(set: Set, get: Get): ConnectionActions {
           client.reminders(),
           client.scheduled(),
         ])
-        // After a lost connection the list is already on screen: replace it in one go, so
+        // The list is already on screen (after a lost connection): replace it in one go, so
         // the older chats do not disappear for a moment.
-        let { chats, rest } = snapshot
-        if (get().loaded && rest.length > 0) {
-          chats = [...chats, ...(await fetchOtherChats(client, rest))]
-          rest = []
-        }
+        const chats = [...snapshot.chats, ...(await fetchOtherChats(client, snapshot.rest))]
         // The snapshot has no archived chats; keep the ones that were opened.
         flushEvents() // events seen before the snapshot must not land on top of it
         const archived = Object.values(get().chats).filter((c) => c.archived)
@@ -221,20 +272,11 @@ export function createConnectionActions(set: Set, get: Get): ConnectionActions {
           labels: indexById(labels),
           reminders: indexById(reminders),
           scheduled: indexById(scheduled),
-          loaded: true,
           loadError: null,
         })
         set((s) => applyEvents(s, duringLoad))
-        const { activeKey, soloKey } = get()
-        const key = activeKey ?? soloKey
-        if (key && !activeKey) get().openConversation(key)
-        else if (key) void get().loadTimeline(key)
-        if (rest.length > 0) {
-          const older = await fetchOtherChats(client, rest)
-          flushEvents()
-          get().adoptChats(older)
-          set((s) => applyEvents(s, duringLoad))
-        }
+        const key = get().activeKey ?? get().soloKey
+        if (key) void get().loadTimeline(key)
       } catch (error) {
         set({ loadError: error instanceof Error ? error.message : 'Could not load your data' })
       } finally {

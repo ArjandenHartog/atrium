@@ -15,7 +15,6 @@ import {
 import {
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -64,7 +63,6 @@ interface Props {
   onSwitch: (chatId: string) => void
 }
 
-const MAX_HEIGHT = 200
 const TYPING_REPEAT_MS = 4000
 const TYPING_IDLE_MS = 5000
 
@@ -231,13 +229,6 @@ function Writer({ conversation, chat, messages, canSwitch, onSwitch }: Props) {
   useEffect(() => {
     if (replyTo && replyTo.chat_id !== chat.id && canSwitch) onSwitch(replyTo.chat_id)
   }, [replyTo, chat.id, canSwitch, onSwitch])
-
-  useLayoutEffect(() => {
-    const el = input.current
-    if (!el) return
-    el.style.height = 'auto'
-    el.style.height = `${Math.min(MAX_HEIGHT, el.scrollHeight)}px`
-  }, [text])
 
   // Opening a conversation with the mouse puts the cursor in the field; with the keyboard it does not.
   useEffect(() => {

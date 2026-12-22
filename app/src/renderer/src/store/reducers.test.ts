@@ -335,3 +335,37 @@ describe('applyEvents', () => {
     expect(next.chats).not.toBe(start.chats)
   })
 })
+
+describe('upsertMessages for a page', () => {
+  const list = [
+    message('1', { chat_id: 'a', timestamp: 10 }),
+    message('2', { chat_id: 'a', timestamp: 20 }),
+    message('4', { chat_id: 'a', timestamp: 40, client_txn_id: 't4' }),
+  ]
+
+  it('gives back the same state when nothing changed', () => {
+    const state = { a: list }
+    expect(upsertMessages(state, structuredClone(list))).toBe(state)
+  })
+
+  it('does the same as one upsert after the other', () => {
+    const page = [
+      message('5', { chat_id: 'a', timestamp: 50 }),
+      message('3', { chat_id: 'a', timestamp: 30 }),
+      message('real4', { chat_id: 'a', timestamp: 41, client_txn_id: 't4' }),
+      message('real4', { chat_id: 'a', timestamp: 41, text: 'edited', client_txn_id: 't4' }),
+      message('1', { chat_id: 'a', timestamp: 10, text: 'changed' }),
+    ]
+    const out = upsertMessages({ a: list }, page).a
+    expect(out).toEqual(page.reduce((l, m) => upsertMessage(l, m), list))
+    expect(out?.map((m) => m.id)).toEqual(['1', '2', '3', 'real4', '5'])
+    expect(out?.[1]).toBe(list[1])
+  })
+
+  it('leaves the lists of other chats alone', () => {
+    const state = { a: list, b: [message('9', { chat_id: 'b' })] }
+    const out = upsertMessages(state, [message('6', { chat_id: 'a', timestamp: 60 })])
+    expect(out.b).toBe(state.b)
+    expect(out.a).toHaveLength(4)
+  })
+})

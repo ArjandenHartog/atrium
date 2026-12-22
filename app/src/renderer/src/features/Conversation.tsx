@@ -10,6 +10,7 @@ import {
   Search,
 } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { Avatar } from '@/components/Avatar'
 import { Logo } from '@/components/Logo'
 import { NetworkBadge, useNetwork } from '@/components/NetworkBadge'
@@ -114,16 +115,14 @@ function Thread({ conversation, children }: { conversation: Convo; children?: Re
   /** Chat shown on its own, or null for the merged timeline. */
   const [lane, setLane] = useState<string | null>(null)
   const [pickedChatId, setPickedChatId] = useState<string | null>(null)
-  const messagesByChat = useStore((s) => s.messages)
   const activeLane = lane && conversation.chatIds.includes(lane) ? lane : null
-
-  const messages = useMemo(
-    () =>
-      mergeTimeline(
-        (activeLane ? [activeLane] : conversation.chatIds).map((id) => messagesByChat[id]),
-      ),
-    [activeLane, conversation.chatIds, messagesByChat],
+  // Only the lists of these chats: a message elsewhere leaves the timeline alone.
+  const lists = useStore(
+    useShallow((s) =>
+      (activeLane ? [activeLane] : conversation.chatIds).map((id) => s.messages[id]),
+    ),
   )
+  const messages = useMemo(() => mergeTimeline(lists), [lists])
   const lastIncoming = messages.findLast((m) => !m.sender.is_me)?.chat_id
   const picked = pickedChatId && conversation.chatIds.includes(pickedChatId) ? pickedChatId : null
   const targetId = activeLane ?? picked ?? defaultChatId(conversation, lastIncoming)

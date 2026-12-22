@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { pickUpdate, releasesPath } from './release'
+import { pickUpdate, releasesInFeed, releasesPath } from './release'
 
 const repo = 'https://github.com/o/r'
 const release = (tag: string, extra = {}) => ({
@@ -57,6 +57,26 @@ describe('pickUpdate', () => {
       '1.0.0',
       repo,
     )
-    expect([...picked!.assets]).toEqual([['latest.yml', 300]])
+    expect([...picked!.assets!]).toEqual([['latest.yml', 300]])
+  })
+})
+
+describe('releasesInFeed', () => {
+  const entry = (href: string) =>
+    `<entry><link rel="alternate" type="text/html" href="${href}"/><title>x</title></entry>`
+
+  it('reads the tags of our own releases only', () => {
+    const xml = [
+      '<feed><link rel="alternate" href="https://github.com/o/r/releases"/>',
+      entry('https://github.com/o/r/releases/tag/v0.1.0-beta.3'),
+      entry('https://example.com/o/r/releases/tag/v9.0.0'),
+      entry('https://github.com/o/r/releases/tag/v0.1.0-beta.2'),
+      '</feed>',
+    ].join('\n')
+    const found = releasesInFeed(xml, 'https://github.com/o/r')
+    expect(found.map((r) => r.tag_name)).toEqual(['v0.1.0-beta.3', 'v0.1.0-beta.2'])
+    const picked = pickUpdate(found, '0.1.0-beta.1', 'https://github.com/o/r')
+    expect(picked).toMatchObject({ version: '0.1.0-beta.3', assets: null })
+    expect(releasesInFeed('<html>', 'https://github.com/o/r')).toEqual([])
   })
 })

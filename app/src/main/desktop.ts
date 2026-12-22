@@ -119,11 +119,13 @@ export class DesktopSettingsStore {
   private applyHotkey(next: string): void {
     if (next === this.activeHotkey) return
     if (next) {
-      let ok = false
+      let ok: boolean
       try {
         ok = globalShortcut.register(next, () => this.hooks.toggleWindow())
-      } catch {
-        throw new Error('That shortcut is not valid. Try something like Ctrl+Shift+A.')
+      } catch (error) {
+        throw new Error('That shortcut is not valid. Try something like Ctrl+Shift+A.', {
+          cause: error,
+        })
       }
       if (!ok) {
         throw new Error(

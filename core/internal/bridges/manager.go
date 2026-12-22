@@ -81,6 +81,10 @@ type Manager struct {
 	logins map[string]*loginSession
 	ctx    context.Context
 
+	// started has a channel per network that closes once that network has started
+	// or failed to. Filled by Start before anything reads it.
+	started map[string]chan struct{}
+
 	// waiters holds a waiter per event ID, see act.
 	waiters sync.Map
 
@@ -155,27 +159,29 @@ func bridgeConfig() *bridgeconfig.BridgeConfig {
 	}
 }
 
-// Start initializes and starts every compiled-in connector. A network that
-// fails to start is logged and skipped; the others keep working.
+// Start begins starting every compiled-in connector and returns without waiting
+// for them, so the API can show the stored chats at once. Whatever needs a network
+// waits for that one network (see net). A network that fails to start is logged
+// and skipped; the others keep working.
 func (m *Manager) Start(ctx context.Context) error {
 	m.ctx = ctx
 	dir := filepath.Join(m.dataDir, "bridges")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	// Networks start in parallel: each opens its own database and bridge, so the
-	// slowest one decides the startup time instead of the sum of all of them.
-	var wg sync.WaitGroup
+	// Networks start in parallel: each opens its own database and bridge.
+	m.started = make(map[string]chan struct{}, len(registry))
 	for _, c := range registry {
-		wg.Add(1)
+		m.started[c.Network] = make(chan struct{})
+	}
+	for _, c := range registry {
 		go func(c Connector) {
-			defer wg.Done()
+			defer close(m.started[c.Network])
 			if err := m.startNetwork(ctx, dir, c); err != nil {
 				m.log.Error().Err(err).Str("network", c.Network).Msg("Network failed to start")
 			}
 		}(c)
 	}
-	wg.Wait()
 	go m.watchSleep(ctx)
 	return nil
 }
@@ -215,6 +221,10 @@ func (m *Manager) startNetwork(ctx context.Context, dir string, c Connector) err
 
 // Stop shuts all bridges down.
 func (m *Manager) Stop() {
+	// One that is still starting must not be left running with its database open.
+	for _, done := range m.started {
+		<-done
+	}
 	m.mu.Lock()
 	nets := make([]*netBridge, 0, len(m.nets))
 	for _, nb := range m.nets {
@@ -236,7 +246,12 @@ func (m *Manager) Stop() {
 	wg.Wait()
 }
 
+// net returns a started network, and waits for it while it is starting. Code that
+// runs as part of starting a network (localMX) must not call this.
 func (m *Manager) net(network string) (*netBridge, error) {
+	if done, ok := m.started[network]; ok {
+		<-done
+	}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	nb, ok := m.nets[network]

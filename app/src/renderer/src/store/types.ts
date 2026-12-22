@@ -192,6 +192,8 @@ export interface Actions {
   /** Adds chats the store does not know yet, such as archived search results. */
   adoptChats(chats: Chat[]): void
   loadTimeline(key: string): Promise<void>
+  /** Loads the messages of a chat that is about to open. */
+  preloadTimeline(key: string): void
   loadOlder(key: string): Promise<void>
   /** Fetches messages from the network that are older than what is stored here. */
   loadHistory(key: string): Promise<void>

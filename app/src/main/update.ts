@@ -19,7 +19,7 @@ import {
   type Staged,
   type SwapTools,
 } from './util/macSwap'
-import { pickUpdate, releasesPath, type PickedRelease } from './util/release'
+import { pickUpdate, releasesInFeed, releasesPath, type PickedRelease } from './util/release'
 import {
   MAX_DOWNLOAD_BYTES,
   fileHash,
@@ -29,7 +29,7 @@ import {
   sumFor,
   testFeed,
 } from './util/updateFiles'
-import { UpdateFlow } from './util/updateFlow'
+import { UnclearAnswer, UpdateFlow } from './util/updateFlow'
 import { githubRepo } from './util/urls'
 import { DEV_FLAG } from './util/devFlags'
 
@@ -63,8 +63,27 @@ async function findRelease(): Promise<PickedRelease | null> {
   })
   // No stable release yet.
   if (result.status === 404) return null
-  if (result.status !== 200) throw new Error(`GitHub answered ${result.status}`)
+  if (result.status === 403 || result.status === 429) return findInFeed()
+  if (result.status !== 200) throw new UnclearAnswer(`GitHub answered ${result.status}`)
   return pickUpdate(JSON.parse(result.body.toString('utf8')), app.getVersion(), REPO_URL)
+}
+
+/** The way around GitHub's hourly limit (see releasesInFeed). */
+async function findInFeed(): Promise<PickedRelease | null> {
+  const result = await httpRequest({
+    url: `${feed ?? REPO_URL}/releases.atom`,
+    headers: { Accept: 'application/atom+xml', 'User-Agent': userAgent() },
+    timeoutMs: 20_000,
+    maxBytes: 4 * 1024 * 1024,
+  })
+  if (result.status !== 200) throw new UnclearAnswer(`GitHub answered ${result.status}`)
+  const releases = releasesInFeed(result.body.toString('utf8'), REPO_URL)
+  const picked = pickUpdate(releases, app.getVersion(), REPO_URL)
+  // The feed only holds the last ten, so betas can push a stable release out of it.
+  if (!picked && releasesPath(app.getVersion()).endsWith('/latest')) {
+    throw new UnclearAnswer('No stable release in the feed')
+  }
+  return picked
 }
 
 const fileUrl = (release: PickedRelease, name: string): string =>
@@ -83,7 +102,7 @@ async function downloadSession(): Promise<Session> {
 /** Streams a release file to disk, or returns it as text when no file is given. */
 async function download(
   url: string,
-  options: { file?: string; limit: number; progress?: (bytes: number) => void },
+  options: { file?: string; limit: number; progress?: (bytes: number, total: number) => void },
 ): Promise<string> {
   const ses = await downloadSession()
   return new Promise((resolve, reject) => {
@@ -112,13 +131,14 @@ async function download(
     request.on('error', fail)
     request.on('response', (response) => {
       if (response.statusCode !== 200) return fail(new Error(`Status ${response.statusCode}`))
+      const total = Number([response.headers['content-length']].flat()[0]) || 0
       response.on('data', (chunk: Buffer) => {
         alive()
         size += chunk.length
         if (size > options.limit) return fail(new Error('The download is too large.'))
         if (out) out.write(chunk)
         else text.push(chunk)
-        options.progress?.(size)
+        options.progress?.(size, total)
       })
       response.on('error', (error: Error) => fail(error))
       response.on('aborted', () => fail(new Error('The connection was cut off.')))
@@ -179,7 +199,7 @@ class ElectronUpdaterInstaller implements Installer {
   }
 
   async download(release: PickedRelease, progress: (percent: number) => void): Promise<void> {
-    if (!release.assets.has(metadataName(process.platform))) {
+    if (release.assets && !release.assets.has(metadataName(process.platform))) {
       throw new Error('This release has no update information.')
     }
     await downloadSession()
@@ -259,8 +279,9 @@ class MacInstaller implements Installer {
 
   async download(release: PickedRelease, progress: (percent: number) => void): Promise<void> {
     const name = `Atrium-mac-${process.arch === 'arm64' ? 'arm64' : 'x64'}.zip`
-    const size = release.assets.get(name)
-    if (!size || size > MAX_DOWNLOAD_BYTES || !release.assets.has('SHA256SUMS')) {
+    const { assets } = release
+    const size = assets ? assets.get(name) : MAX_DOWNLOAD_BYTES
+    if (!size || size > MAX_DOWNLOAD_BYTES || (assets && !assets.has('SHA256SUMS'))) {
       throw new Error('This release has no download for this Mac.')
     }
     const sums = await download(fileUrl(release, 'SHA256SUMS'), { limit: 64 * 1024 })
@@ -277,7 +298,7 @@ class MacInstaller implements Installer {
           await download(fileUrl(release, name), {
             file,
             limit: size,
-            progress: (bytes) => progress((bytes / size) * 100),
+            progress: (bytes, total) => progress((bytes / (total || size)) * 100),
           })
         },
       },
@@ -382,7 +403,7 @@ export class Updates {
           : null
     // Addresses are built here from our repository and a checked tag, never taken from outside.
     await shell.openExternal(
-      file && release.assets.has(file)
+      file && (!release.assets || release.assets.has(file))
         ? `${REPO_URL}/releases/download/${encodeURIComponent(release.tag)}/${file}`
         : release.url,
     )
