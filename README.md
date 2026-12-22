@@ -97,7 +97,7 @@ To try the UI without any network: `cd app && npm run dev:web` serves the interf
 
 ## Privacy and security
 
-- Chats, contacts and media stay on your device. Atrium has no telemetry and no update pings; update checks only happen when you press the button.
+- Chats, contacts and media stay on your device. Atrium has no telemetry. It asks GitHub for a new version now and then, without any id; you can turn that off in Settings, About.
 - The core listens on `127.0.0.1` only and requires a random bearer token. Browser logins run in an isolated session that is discarded afterwards.
 - Optional keys you enter (GIPHY, AI) are encrypted with your operating system keychain.
 - The database is not encrypted at rest yet. Use full-disk encryption.

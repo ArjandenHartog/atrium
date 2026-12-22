@@ -14,16 +14,22 @@ const template = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="8 8 48 48">
 // Sizes of the ICO file, stored as PNG (Windows Vista and later).
 const ICO_SIZES = [16, 24, 32, 48, 64, 128, 256]
 
+// Drawn on a canvas in the page: exact pixels at any display scale, and no visible window needed.
 async function render(win, svg, size) {
-  await win.webContents.executeJavaScript(
-    `document.body.innerHTML = ${JSON.stringify(
-      `<img id="i" width="${size}" height="${size}" style="display:block" src="data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}">`,
-    )}; document.getElementById('i').decode()`,
-  )
-  win.setContentSize(size, size)
-  await new Promise((resolve) => setTimeout(resolve, 150))
-  const image = await win.webContents.capturePage({ x: 0, y: 0, width: size, height: size })
-  return image.toPNG()
+  const sized = svg.replace('<svg ', `<svg width="${size}" height="${size}" `)
+  const source = `data:image/svg+xml;base64,${Buffer.from(sized).toString('base64')}`
+  const png = await win.webContents.executeJavaScript(`new Promise((resolve, reject) => {
+    const image = new Image()
+    image.onerror = () => reject(new Error('the logo could not be drawn'))
+    image.onload = () => {
+      const canvas = document.createElement('canvas')
+      canvas.width = canvas.height = ${size}
+      canvas.getContext('2d').drawImage(image, 0, 0, ${size}, ${size})
+      resolve(canvas.toDataURL('image/png'))
+    }
+    image.src = ${JSON.stringify(source)}
+  })`)
+  return Buffer.from(png.split(',')[1], 'base64')
 }
 
 function ico(images) {
@@ -45,16 +51,8 @@ function ico(images) {
 }
 
 app.whenReady().then(async () => {
-  const win = new BrowserWindow({
-    show: false,
-    frame: false,
-    transparent: true,
-    useContentSize: true,
-    width: 64,
-    height: 64,
-    webPreferences: { offscreen: false },
-  })
-  await win.loadURL('data:text/html,<body style="margin:0;background:transparent"></body>')
+  const win = new BrowserWindow({ show: false })
+  await win.loadURL('about:blank')
   mkdirSync(join(root, 'build'), { recursive: true })
   mkdirSync(join(root, 'resources'), { recursive: true })
   const out = (dir, name, data) => writeFileSync(join(root, dir, name), data)

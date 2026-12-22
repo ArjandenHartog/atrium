@@ -6,6 +6,13 @@ copyright: Copyright (c) Atrium contributors
 # No version in the file names, so releases/latest/download/<name> always works.
 artifactName: ${productName}-${os}-${arch}.${ext}
 
+# Where releases are. With it electron-builder also writes the update metadata (latest.yml,
+# latest-linux.yml and the block maps); the app itself picks the release, see src/main/update.ts.
+publish:
+  provider: github
+  owner: IAMichan
+  repo: atrium
+
 directories:
   output: release
   buildResources: build

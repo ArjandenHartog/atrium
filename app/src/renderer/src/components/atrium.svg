@@ -1,23 +1,23 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
   <defs>
     <linearGradient id="sky" x2=".55" y2="1">
-      <stop stop-color="#9384ff"/>
-      <stop offset=".48" stop-color="#5548ee"/>
-      <stop offset="1" stop-color="#261783"/>
+      <stop stop-color="#2bb5a5"/>
+      <stop offset=".48" stop-color="#058479"/>
+      <stop offset="1" stop-color="#043f3d"/>
     </linearGradient>
     <radialGradient id="glow" cx="1" cy=".9" r=".8">
-      <stop stop-color="#157aff"/>
-      <stop offset="1" stop-color="#215bff" stop-opacity="0"/>
+      <stop stop-color="#0b9d8e"/>
+      <stop offset="1" stop-color="#058479" stop-opacity="0"/>
     </radialGradient>
     <linearGradient id="light" x2="0" y2="1">
       <stop stop-color="white" stop-opacity=".45"/>
       <stop offset=".55" stop-color="white" stop-opacity="0"/>
-      <stop offset="1" stop-color="#10065b" stop-opacity=".4"/>
+      <stop offset="1" stop-color="#02292a" stop-opacity=".4"/>
     </linearGradient>
     <linearGradient id="ribbon" x1="0" y1="1" x2=".86" y2=".12">
-      <stop stop-color="#bafffa"/>
-      <stop offset=".48" stop-color="#58eaff"/>
-      <stop offset="1" stop-color="#2363e1"/>
+      <stop stop-color="#e6fff7"/>
+      <stop offset=".48" stop-color="#7cf0d8"/>
+      <stop offset="1" stop-color="#0b6a62"/>
     </linearGradient>
   </defs>
   <rect width="64" height="64" rx="16" fill="url(#sky)"/>

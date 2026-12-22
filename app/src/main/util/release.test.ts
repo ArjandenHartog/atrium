@@ -19,7 +19,7 @@ describe('releasesPath', () => {
 describe('pickUpdate', () => {
   it('takes the newest of a list, whatever the order', () => {
     const list = ['v0.1.0-beta.2', 'v0.1.0-beta.10', 'v0.1.0-beta.9'].map((t) => release(t))
-    expect(pickUpdate(list, '0.1.0-beta.1', repo)).toEqual({
+    expect(pickUpdate(list, '0.1.0-beta.1', repo)).toMatchObject({
       version: '0.1.0-beta.10',
       url: `${repo}/releases/tag/v0.1.0-beta.10`,
     })
@@ -42,5 +42,21 @@ describe('pickUpdate', () => {
     ]
     expect(pickUpdate(list, '0.1.0-beta.1', repo)).toBeNull()
     expect(pickUpdate(null, '0.1.0', repo)).toBeNull()
+  })
+
+  it('gives someone on a stable version only stable versions, never an older one', () => {
+    const list = [release('v1.1.0-beta.1'), release('v0.9.0'), release('v1.0.1')]
+    expect(pickUpdate(list, '1.0.0', repo)?.version).toBe('1.0.1')
+    expect(pickUpdate([release('v0.9.0')], '1.0.0', repo)).toBeNull()
+    expect(pickUpdate(release('v2.0.0/../x'), '1.0.0', repo)).toBeNull()
+  })
+
+  it('keeps the file sizes of the release', () => {
+    const picked = pickUpdate(
+      release('v1.0.1', { assets: [{ name: 'latest.yml', size: 300 }, { name: 7 }] }),
+      '1.0.0',
+      repo,
+    )
+    expect([...picked!.assets]).toEqual([['latest.yml', 300]])
   })
 })
