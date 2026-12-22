@@ -19,6 +19,9 @@ import (
 
 const (
 	historyFlag = "import_history"
+	// What the flag holds. "1" is from before there was a choice, and does not ask the phone.
+	historyLocal = "here"
+	historyAll   = "phone"
 	// historyAtOnce is how many chats are asked for side by side.
 	historyAtOnce = 2
 	// historyMisses is how often in a row the phone may stay silent before the import rests.
@@ -36,6 +39,7 @@ var (
 type historyImport struct {
 	mu     sync.Mutex
 	stop   context.CancelFunc
+	phone  bool // ask it too
 	status model.HistoryImport
 	shown  time.Time
 	misses int
@@ -80,22 +84,31 @@ func (m *Manager) countHistory(ctx context.Context) (st model.HistoryImport, err
 		if err != nil {
 			return st, err
 		}
+		if nb, err := m.net(network); err == nil {
+			var waiting int
+			_ = nb.db.QueryRow(ctx, `SELECT count(*) FROM whatsapp_history_sync_message`).Scan(&waiting)
+			st.Waiting += waiting
+		}
 		st.Chats, st.Done, st.Messages = st.Chats+total, st.Done+total-len(todo), st.Messages+n
 	}
 	return st, nil
 }
 
 // SetHistoryImport starts or stops it. The choice is remembered, so it goes on after a restart.
-func (m *Manager) SetHistoryImport(ctx context.Context, run bool) error {
+// Asking the phone is a choice of its own: WhatsApp shows "sync complete" on it for every answer,
+// and there is one for every 50 messages.
+func (m *Manager) SetHistoryImport(ctx context.Context, run, askPhone bool) error {
 	flag := ""
 	if run {
-		flag = "1"
+		if flag = historyLocal; askPhone {
+			flag = historyAll
+		}
 	}
 	if err := m.store.SetCoreState(ctx, historyFlag, flag); err != nil {
 		return err
 	}
 	if run {
-		m.startHistoryImport()
+		m.startHistoryImport(askPhone)
 		return nil
 	}
 	m.history.mu.Lock()
@@ -109,19 +122,20 @@ func (m *Manager) SetHistoryImport(ctx context.Context, run bool) error {
 
 func (m *Manager) resumeHistoryImport(ctx context.Context) {
 	if flag, err := m.store.CoreState(ctx, historyFlag); err == nil && flag != "" {
-		m.startHistoryImport()
+		m.startHistoryImport(flag == historyAll)
 	}
 }
 
-func (m *Manager) startHistoryImport() {
+func (m *Manager) startHistoryImport(askPhone bool) {
 	h := &m.history
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.phone = askPhone // also when it runs already: from the next round on
 	if h.stop != nil {
 		return
 	}
 	ctx, cancel := context.WithCancel(m.ctx)
-	h.stop, h.misses, h.status = cancel, 0, model.HistoryImport{State: model.HistoryRunning}
+	h.stop, h.misses, h.status = cancel, 0, model.HistoryImport{State: model.HistoryRunning, AskPhone: askPhone}
 	go func() {
 		defer cancel()
 		done := m.importHistory(ctx)
@@ -138,7 +152,8 @@ func (m *Manager) startHistoryImport() {
 	}()
 }
 
-// importHistory runs until every chat is complete (true) or it is stopped.
+// importHistory runs until every chat is complete (true) or it is stopped. Without the phone it is
+// done when nothing waits on this computer any more.
 func (m *Manager) importHistory(ctx context.Context) bool {
 	for ctx.Err() == nil {
 		left := 0
@@ -156,10 +171,15 @@ func (m *Manager) importHistory(ctx context.Context) bool {
 			m.showHistory(ctx, "", true)
 			// First what is on this computer already, of every chat: a phone that is off must not hold it up.
 			m.importChats(ctx, nb, todo, false)
-			m.importChats(ctx, nb, todo, true)
+			if m.asksPhone() {
+				m.importChats(ctx, nb, todo, true)
+			}
 		}
 		if left == 0 {
 			return true
+		}
+		if st, err := m.countHistory(ctx); err == nil && st.Waiting == 0 && !m.asksPhone() {
+			return ctx.Err() == nil
 		}
 		// What is left did not answer. Try again later, not at once.
 		if todo, err := m.countHistory(ctx); err == nil && todo.Done == todo.Chats {
@@ -170,6 +190,12 @@ func (m *Manager) importHistory(ctx context.Context) bool {
 		}
 	}
 	return false
+}
+
+func (m *Manager) asksPhone() bool {
+	m.history.mu.Lock()
+	defer m.history.mu.Unlock()
+	return m.history.phone
 }
 
 func (m *Manager) importChats(ctx context.Context, nb *netBridge, todo []*model.Chat, askPhone bool) {
@@ -286,7 +312,7 @@ func (m *Manager) showHistory(ctx context.Context, title string, now bool) {
 		return
 	}
 	h.mu.Lock()
-	st.State, st.Chat = h.status.State, title
+	st.State, st.Chat, st.AskPhone = h.status.State, title, h.phone
 	h.status = st
 	h.mu.Unlock()
 	m.store.PublishHistory(st)

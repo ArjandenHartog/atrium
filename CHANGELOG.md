@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- Copy image and Save image, in the menu of a photo or sticker. The full-window viewer can copy a photo too.
 - Esc closes the open chat, also from the message field. What you typed stays as a draft.
 - What's new: every beta and release lists what changed in it, on GitHub and in Settings, About. The app has the list with it, so it works offline.
 - Status updates have their own page, with a full-window viewer, instead of a chat in the inbox. Looking at one tells nobody.
@@ -15,6 +16,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Lines beside a chat that jump to where the conversation picked up again, with a preview of what was said.
 - When a message was read and by whom, the time between sending and editing, and how far your last message got in the inbox.
 - An Infaris look in Settings, Appearance: warm graphite or paper, one red and straight corners.
+- A Zinc look in Settings, Appearance, in the manner of T3 Code: black or near-white, neutral greys, one blue, a two-line message field and your own messages in grey.
 - Network logos can be quiet: one colour, without a coloured tile. They are in their own colours unless you pick Quiet in Settings, Appearance, Logo colours.
 - Desktop app (Electron, React) and local core `atriumd` (Go, SQLite) with built-in connectors for WhatsApp, Telegram, Instagram, Messenger, Slack, LinkedIn, Google Messages, X and Bluesky. Not yet tested with real accounts on every network.
 - Unified inbox, merged contacts, search, labels, snooze, reminders, scheduled send, polls, location and chat export.
@@ -39,11 +41,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Double-click beside a message to reply to it.
 - The lines beside a chat are whole talks now, with what each was about, the message that says most, and how many messages, photos and links are in it. Worked out on your own computer.
 - Older messages come in by themselves when you scroll up, without a button.
-- All of WhatsApp (Numbers page): Atrium asks your phone for every older message, chat by chat, and goes on after a restart. Photos and files from more than a month ago come when you look at them.
+- All of WhatsApp (Numbers page): adds the older messages that WhatsApp already gave this computer. For everything before that Atrium can ask your phone, chat by chat, after you say so: WhatsApp then shows a notification on your phone for every 50 messages. Both go on after a restart. Photos and files from more than a month ago come when you look at them.
 - Numbers: how much you wrote with each person and group, per year or in all, with who starts, how fast you answer, your hours and your emoji. And a Wrapped of the year. Everything is counted on your own computer.
 - Dutch. The interface follows the language of your computer, or pick one under Settings, System. Times you type for a reminder work in Dutch too ("vrijdag 9 uur"). Account and sync is still in English.
 - WhatsApp files over 25 MB wait until you click Download, also after a restart, and Atrium asks your phone for them when they left the servers. Smaller ones still come in by themselves, now after the message instead of before it.
-- Instagram stories on the Status page, next to the WhatsApp updates. Atrium asks for them now and then and when you open the page, does not tell anyone that you looked, and removes them after a day.
+- Instagram stories on the Status page, next to the WhatsApp updates. Atrium asks for them now and then and when you open the page, does not tell anyone that you looked, and removes them after a day. While it looks, the page shows where they will appear.
 - Encrypted backups and restore (Settings, System): one file, one password, nothing leaves your computer.
 - A view-once message is a small card ("Open it on your phone") instead of a long grey line. Its content is not kept.
 - New chat finds people by name on networks that can search, not only in your address book.
@@ -64,6 +66,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 
 - Importing older messages no longer clears the unread count of a chat, and leaves no gap in a chat that is open.
+- "Copy text" and the other copy buttons work again in the desktop app. They always said "Could not copy".
 - With two accounts on one network in the same group, a message from the one no longer shows up as your own in the chat of the other. It counts as unread and sends a notification again, and the member list shows the other account as a member.
 - The sync server answers health checks on its bare address too, so an uptime monitor no longer reports a working server as down.
 - A photo or video that did not load once no longer stays on "Not available". Atrium loads it again by itself, and after a few tries a click does it.

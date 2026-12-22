@@ -239,6 +239,7 @@ export function Rail() {
             onTip={setTip}
           />
         )}
+        {networkList.length > 0 && <div className="rail-sep" role="separator" />}
         {networkList.map(({ id, account, name, mark, color, problem }) => {
           const pressed = inbox && networkFilter === id && accountFilter === account
           return (
