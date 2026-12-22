@@ -8,7 +8,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- What's new: every beta and release lists what changed in it, on GitHub and in Settings, About. The app has the list with it, so it works offline.
 - Status updates have their own page, with a full-window viewer, instead of a chat in the inbox. Looking at one tells nobody.
+- Read privately by default: one switch in Settings, Privacy hides that you read and type in every chat, also new ones. You can still choose differently for one chat.
 - Lines beside a chat that jump to where the conversation picked up again, with a preview of what was said.
 - When a message was read and by whom, the time between sending and editing, and how far your last message got in the inbox.
 - An Infaris look in Settings, Appearance: warm graphite or paper, one red and straight corners.
@@ -16,6 +18,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Desktop app (Electron, React) and local core `atriumd` (Go, SQLite) with built-in connectors for WhatsApp, Telegram, Instagram, Messenger, Slack, LinkedIn, Google Messages, X and Bluesky. Not yet tested with real accounts on every network.
 - Unified inbox, merged contacts, search, labels, snooze, reminders, scheduled send, polls, location and chat export.
 - Documented local API ([docs/api.md](docs/api.md)).
+- Bring all accounts over from Beeper or another app: one list, then the sign-ins one after another ([docs/switching.md](docs/switching.md)).
+- AI agents such as Claude Code and Codex can list, add, rename, reconnect and remove accounts, after you turn it on in Settings, Accounts. You sign in and confirm in Atrium; the agent cannot read or send messages ([docs/ai-agents.md](docs/ai-agents.md)).
 - Updating from inside the app: the Windows installer version, the Mac app and the Linux AppImage download a new version by themselves and install it with "Restart to update" or when you quit. The .msi, portable and .deb versions say that a version is available and open the download. Turn it off in Settings, About.
 - "Get betas" in Settings, About. It is on when you installed a beta and stays on after an update to a stable version; turn it off to get stable versions only.
 - Optional end-to-end encrypted sync, through a server run by Infaris or one you host yourself ([docs/sync.md](docs/sync.md)).
@@ -39,6 +43,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- The line under the inbox only shows when something needs attention, such as an account that is not connected or no internet. It no longer counts the accounts that work.
 - "Sign in again" opens the sign-in of that network, and an account that has a problem says what is wrong in words instead of a code.
 - A new, calmer screen for making a sync account and signing in, one step at a time.
 - New installers. The Windows wizard has one page with the choices, in the look of the app and in five languages; the Mac disk image shows where to drag Atrium.
