@@ -30,6 +30,10 @@ CGO_ENABLED=1 LIBRARY_PATH=/path/to/libsignal/target/release \
 
 The release workflow does not build with Signal. That needs a native job per system instead of one cross compile, and is a decision for the maintainers.
 
+## Updates
+
+An Atrium you installed from your own build updates itself like any other, and the official versions have no Signal yet. Turn off "Update automatically" (Settings, About) in an installer you made with Signal, or your Signal chats stop coming in after the next update. They are not lost: a build with Signal picks them up again.
+
 ## Good to know
 
 - You link Atrium like Signal Desktop: on your phone, Settings, Linked devices, Link a new device. Signal allows a limited number of linked devices.

@@ -6,6 +6,7 @@ import {
   type LoginWindowParams,
   type NotifyPayload,
   type ThemeMode,
+  type UpdateState,
 } from '../shared/ipc'
 
 function subscribe<T>(channel: string, listener: (value: T) => void): () => void {
@@ -38,7 +39,11 @@ const bridge: AtriumBridge = {
   saveMedia: (files) => ipcRenderer.invoke(IPC.saveMedia, files),
   makeBackup: (params) => ipcRenderer.invoke(IPC.makeBackup, params),
   restoreBackup: (password) => ipcRenderer.invoke(IPC.restoreBackup, password),
+  getUpdateState: () => ipcRenderer.invoke(IPC.getUpdateState),
+  onUpdateState: (listener) => subscribe<UpdateState>(IPC.updateState, listener),
   checkForUpdate: () => ipcRenderer.invoke(IPC.checkForUpdate),
+  installUpdate: () => ipcRenderer.invoke(IPC.installUpdate),
+  openUpdateDownload: () => ipcRenderer.invoke(IPC.openUpdateDownload),
 }
 
 contextBridge.exposeInMainWorld('atrium', bridge)

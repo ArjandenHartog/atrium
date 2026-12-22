@@ -53,6 +53,8 @@ export interface DesktopSettings {
   globalHotkey: string
   /** http, https or socks5 URL; empty follows the system. */
   proxy: string
+  /** Check for updates by itself and download them in the background. */
+  autoUpdate: boolean
 }
 
 export type SecretName = 'ai' | 'giphy'
@@ -90,10 +92,19 @@ export interface BackupResult {
   bytes: number
 }
 
-export interface UpdateInfo {
-  version: string
-  url: string
-}
+/** Where updating stands. `auto` is the "Update automatically" switch. */
+export type UpdateState = { auto: boolean } & (
+  | { status: 'idle' | 'checking' | 'current' }
+  | { status: 'downloading'; version: string; percent: number }
+  | { status: 'ready' | 'installing'; version: string }
+  /** This copy cannot replace itself: a person downloads the new one. */
+  | {
+      status: 'available'
+      version: string
+      reason: 'msi' | 'portable' | 'deb' | 'location' | 'development'
+    }
+  | { status: 'error'; message: string; version?: string }
+)
 
 export type ThemeMode = 'system' | 'light' | 'dark'
 
@@ -131,8 +142,14 @@ export interface AtriumBridge {
   makeBackup(params: BackupParams): Promise<BackupResult | null>
   /** Asks for a backup file, checks it and asks to confirm. True when it takes the place of everything. */
   restoreBackup(password: string): Promise<boolean>
-  /** The newest release when it is newer than this one. */
-  checkForUpdate(): Promise<UpdateInfo | null>
+  getUpdateState(): Promise<UpdateState>
+  onUpdateState(listener: (state: UpdateState) => void): () => void
+  /** Looks for a newer version now and downloads it when this copy can install it. */
+  checkForUpdate(): Promise<void>
+  /** Restarts into the downloaded version. */
+  installUpdate(): Promise<void>
+  /** Opens the download of the newer version in the browser. */
+  openUpdateDownload(): Promise<void>
   onNotificationClick(listener: (chatId: string) => void): () => void
 }
 
@@ -158,5 +175,9 @@ export const IPC = {
   saveMedia: 'atrium:save-media',
   makeBackup: 'atrium:make-backup',
   restoreBackup: 'atrium:restore-backup',
+  getUpdateState: 'atrium:get-update-state',
+  updateState: 'atrium:update-state',
   checkForUpdate: 'atrium:check-for-update',
+  installUpdate: 'atrium:install-update',
+  openUpdateDownload: 'atrium:open-update-download',
 } as const
