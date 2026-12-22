@@ -254,6 +254,7 @@ func (mx *localMX) SendBridgeStatus(ctx context.Context, st *status.BridgeState)
 				mx.queueResolve(id.RoomID(room))
 			}
 		}
+		mx.resolveStatus(ctx, st.RemoteID)
 	}
 	_, err := mx.m.store.UpsertAccount(ctx, AccountID(mx.network, st.RemoteID), store.AccountPatch{
 		Network:      mx.network,
@@ -601,6 +602,23 @@ func (mx *localMX) resolveLoop() {
 	}
 }
 
+// statusPortals names the portal in which a connector puts the status updates of everyone
+// together. It looks like a group but is not a conversation, so it gets a kind of its own.
+var statusPortals = map[string]networkid.PortalID{"whatsapp": "status@broadcast"}
+
+// resolveStatus brings the status chat up to date for an account that connects: one made by an
+// older version is still stored as a group.
+func (mx *localMX) resolveStatus(ctx context.Context, receiver networkid.UserLoginID) {
+	portalID, ok := statusPortals[mx.network]
+	if !ok {
+		return
+	}
+	portal, err := mx.br.GetExistingPortalByKey(ctx, networkid.PortalKey{ID: portalID, Receiver: receiver})
+	if err == nil && portal != nil && portal.MXID != "" {
+		mx.queueResolve(portal.MXID)
+	}
+}
+
 func (mx *localMX) resolve(roomID id.RoomID) bool {
 	ctx := mx.log.WithContext(context.Background())
 	portal, err := mx.br.GetPortalByMXID(ctx, roomID)
@@ -643,6 +661,9 @@ func (mx *localMX) resolve(roomID id.RoomID) bool {
 		meta.Kind = "space"
 	default:
 		meta.Kind = "group"
+	}
+	if portal.ID == statusPortals[mx.network] {
+		meta.Kind, meta.Title = model.KindStatus, "Status updates"
 	}
 	if _, err = mx.m.store.ResolveChat(ctx, string(roomID), meta); err != nil {
 		mx.log.Warn().Err(err).Stringer("room_id", roomID).Msg("Failed to resolve chat")

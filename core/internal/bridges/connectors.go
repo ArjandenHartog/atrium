@@ -19,6 +19,10 @@ import (
 // drop name suffixes such as "(WA)", because Atrium shows the network itself,
 // and turn on the features the app has a view for.
 //
+// WhatsApp sends its history in blocks. The connector makes the chats once no block came in for
+// dispatch_wait; its default of a minute left a new account empty for that long. Messages of a
+// block that comes later still arrive, through the backfill of older messages.
+//
 // archive_tag m.lowpriority is what localMX understands as "archived".
 func init() {
 	Register(Connector{
@@ -31,6 +35,7 @@ displayname_template: '{{or .FullName .BusinessName .PushName .Phone .RedactedPh
 archive_tag: m.lowpriority
 extev_polls: true
 animated_sticker: {target: disable}
+history_sync: {dispatch_wait: 5s}
 `),
 	})
 	Register(Connector{
