@@ -12,7 +12,7 @@ This roadmap shows the direction, not promises. Dates are not fixed.
 ## Next
 
 - Discord is in, on a connector its authors still call work in progress. Follow it closely.
-- Optional end-to-end encrypted sync between your own devices through a server you choose ([docs/sync.md](docs/sync.md)): harden it and document self-hosting.
+- Optional end-to-end encrypted sync between your own devices, through a server run by Infaris or your own ([docs/sync.md](docs/sync.md)): harden it and document self-hosting.
 - Encrypted database at rest, with the key in the OS keychain.
 
 ## Later
@@ -23,7 +23,7 @@ This roadmap shows the direction, not promises. Dates are not fixed.
 
 ## Non-goals
 
-- No required accounts and no service we run that you depend on. Sync is optional and uses a server you choose, which only sees encrypted records.
+- No required accounts and no service we run that you depend on. Sync is optional, only sends encrypted records, and works with a server of your own instead of the standard one.
 - No telemetry or analytics.
 - No bulk messaging, spam tools or account automation.
 - No bypassing end-to-end encryption or network security measures.
