@@ -206,7 +206,13 @@ function NotDownloaded({ attachment: a, message }: { attachment: Attachment; mes
   }
   const Icon = a.kind === 'video' ? Film : a.kind === 'image' ? ImageIcon : FileIcon
   return (
-    <div className="file file-missing" role="group" aria-label={label} aria-busy={coming}>
+    <div
+      className="file file-missing"
+      data-state={a.state}
+      role="group"
+      aria-label={label}
+      aria-busy={coming}
+    >
       <span className="file-icon" aria-hidden="true">
         {coming ? <span className="spinner" /> : <Icon size={20} />}
       </span>
