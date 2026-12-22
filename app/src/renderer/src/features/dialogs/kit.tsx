@@ -1,3 +1,4 @@
+import { td } from '@/lib/i18n'
 import { CircleAlert } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useAllConversations } from '@/hooks/useConversations'
@@ -8,7 +9,7 @@ import { useStore } from '@/store'
 export function errorMessage(error: unknown, fallback = 'That did not work. Try again.'): string {
   if (!(error instanceof Error) || !error.message) return fallback
   // The client's own text for an answer without a message ("PUT /v1/x failed (500)") means nothing to a person.
-  return / failed \(\d{3}\)$/.test(error.message) ? fallback : error.message
+  return / failed \(\d{3}\)$/.test(error.message) ? fallback : td(error.message)
 }
 
 /** Runs one async action at a time and keeps its busy and error state for the dialog. */

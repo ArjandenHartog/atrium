@@ -7,6 +7,51 @@ const UNITS: Record<string, number> = { m: MINUTE, h: HOUR, d: 24 * HOUR, w: 7 *
 const MORNING = 9
 const EVENING = 20
 
+const DUTCH: [RegExp, string][] = [
+  [/\b(over|in) (een|1) half uur\b|^half uur$/g, 'half an h'],
+  [/\banderhalf uur\b/g, '1.5 h'],
+  [/\bover (?=\d|een\b)/g, 'in '],
+  [/^(in )?een (?=uur|minuut|dag|week)/g, '$11 '],
+  [/^(in \d+(?:[.,]\d+)?|\d+(?:[.,]\d+)? (?=uren)) ?(uur|uren|u)$/g, '$1 h'],
+  [/\b(minuut|minuten)\b/g, 'm'],
+  [/\bdag(en)?\b/g, 'd'],
+  [/^((?:in )?\d+) we(ek|ken)$/g, '$1 w'],
+  [/\b(?:om )?half (\d{1,2})\b/g, 'half $1'],
+  [/\b(\d{1,2})[:.](\d{2}) ?(uur|u)\b/g, '$1:$2'],
+  [/\b(\d{1,2}) ?(uur|u)\b/g, '$1:00'],
+  [/\bom\b/g, 'at'],
+  [/\bovermorgen/g, 'day after tomorrow '],
+  [/\bmorgen ?(vroeg|ochtend|morgen)\b/g, 'tomorrow morning'],
+  [/\bmorgen/g, 'tomorrow '],
+  [/\bvanavond\b/g, 'tonight'],
+  [/\bvandaag\b/g, 'today'],
+  [/avond\b/g, 'evening'],
+  [/\bochtend\b/g, 'morning'],
+  [/\b(volgende|komende|aanstaande|deze|dit|op)\b/g, ''],
+  [/\bzo(ndag)?\b/g, 'sunday'],
+  [/\bma(andag)?\b/g, 'monday'],
+  [/\bdi(nsdag)?\b/g, 'tuesday'],
+  [/\bwo(ensdag)?\b/g, 'wednesday'],
+  [/\bdo(nderdag)?\b/g, 'thursday'],
+  [/\bvr(ijdag)?\b/g, 'friday'],
+  [/\bza(terdag)?\b/g, 'saturday'],
+  [/\b(maart|mrt)\b/g, 'mar'],
+  [/\bmei\b/g, 'may'],
+  [/\bokt(ober)?\b/g, 'oct'],
+]
+
+/** Dutch words become the English ones below; English text stays as it is. */
+function fromDutch(input: string): string {
+  let text = input
+  for (const [from, to] of DUTCH) text = text.replace(from, to)
+  // "half 3" is half past two.
+  text = text.replace(/\bhalf (\d{1,2})\b/g, (all, h: string) => {
+    const hour = Number(h)
+    return hour >= 1 && hour <= 24 ? `${hour - 1}:30` : all
+  })
+  return text.replace(/\s+/g, ' ').trim()
+}
+
 /** Reads a time such as "14:30", "9am" or "at 7 pm" as minutes after midnight. */
 function readClock(text: string): { minutes: number; rest: string } | null {
   const match =
@@ -26,10 +71,10 @@ function readClock(text: string): { minutes: number; rest: string } | null {
 
 /**
  * Turns what people type into a moment: "tomorrow 9am", "in 2 hours", "fri 14:00",
- * "24 dec", "2026-12-31 18:00". Returns null when it is not clear or already past.
+ * "24 dec", "2026-12-31 18:00", or the same in Dutch ("vrijdag 9 uur"). Returns null when it is not clear or already past.
  */
 export function parseWhen(input: string, now: number): number | null {
-  const text = input.toLowerCase().replace(/,/g, ' ').replace(/\s+/g, ' ').trim()
+  const text = fromDutch(input.toLowerCase().replace(/,/g, ' ').replace(/\s+/g, ' ').trim())
   if (!text) return null
 
   const relative =
@@ -72,6 +117,9 @@ export function parseWhen(input: string, now: number): number | null {
     hour = EVENING
   } else if (/^(tomorrow|tmr|tmrw|tom)( (morning|evening))?$/.test(words)) {
     day.setDate(day.getDate() + 1)
+    if (words.endsWith('evening')) hour = EVENING
+  } else if (/^day after tomorrow( (morning|evening))?$/.test(words)) {
+    day.setDate(day.getDate() + 2)
     if (words.endsWith('evening')) hour = EVENING
   } else if (words === 'week') {
     day.setDate(day.getDate() + ((8 - day.getDay()) % 7 || 7))

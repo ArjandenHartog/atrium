@@ -1,3 +1,4 @@
+import { td } from '@/lib/i18n'
 import { getClient } from '@/api/session'
 import type { Attachment } from '@/api/types'
 import { useStore } from '@/store'
@@ -18,7 +19,7 @@ export async function saveAttachments(list: Pick<Attachment, 'url' | 'name'>[]):
         error instanceof Error
           ? error.message.replace(/^Error invoking remote method '[^']*': (Error: )?/, '')
           : ''
-      showToast(reason || 'Could not save the file', { tone: 'error' })
+      showToast(td(reason) || 'Could not save the file', { tone: 'error' })
       return
     }
   }

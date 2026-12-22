@@ -2,11 +2,12 @@ import { useEffect, useMemo, useState } from 'react'
 import type { DesktopSettings } from '@shared/ipc'
 import { getClient } from '@/api/session'
 import type { Chat, Storage } from '@/api/types'
+import type { UiLanguage } from '@/lib/i18n'
 import { formatFileSize } from '@/lib/time'
 import { useStore } from '@/store'
 import { matches } from '../commands'
 import { BackupGroup } from './Backup'
-import { Group, Problem, Row, Switch, TextSetting, hasBridge } from './kit'
+import { Group, Problem, Row, Segmented, Switch, TextSetting, hasBridge } from './kit'
 
 const checkProxy = (v: string): string | null => {
   if (!v) return null
@@ -24,6 +25,7 @@ export function SystemSettings() {
   return (
     <>
       <Desktop />
+      <LanguageGroup />
       <BackupGroup />
       <StorageGroup />
       <ExportGroup />
@@ -83,6 +85,35 @@ function Desktop() {
           <Problem text={error} />
         </div>
       )}
+    </Group>
+  )
+}
+
+/** Texts are read when the window opens, so a change opens it again. Drafts are kept. */
+function LanguageGroup() {
+  const value = useStore((s) => s.prefs.uiLanguage)
+  return (
+    <Group title="Language">
+      <Row
+        id="ui-language"
+        title="Interface language"
+        hint="System follows your computer. Account and sync is in English for now."
+      >
+        <Segmented<UiLanguage>
+          label="Interface language"
+          value={value}
+          options={[
+            { value: 'system', label: 'System' },
+            { value: 'nl', label: 'Nederlands' },
+            { value: 'en', label: 'English' },
+          ]}
+          onChange={(v) => {
+            useStore.getState().setPref('uiLanguage', v)
+            useStore.getState().flushHeld()
+            setTimeout(() => location.reload(), 400)
+          }}
+        />
+      </Row>
     </Group>
   )
 }

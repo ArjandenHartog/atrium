@@ -5,6 +5,7 @@ import { getClient } from '@/api/session'
 import { Avatar } from '@/components/Avatar'
 import { useNetwork } from '@/components/NetworkBadge'
 import { useNow } from '@/hooks/useNow'
+import { td } from '@/lib/i18n'
 import { accountLevel, accountStatusText } from '@/lib/health'
 import { useStore } from '@/store'
 import { hasSpaces } from '../dialogs/SpacesDialog'
@@ -136,7 +137,7 @@ function AccountRow({ account }: { account: Account }) {
         <span>
           <span className={`status-dot ${level}`} /> {accountStatusText(account, name, now)}
         </span>
-        {level === 'warn' && account.state_message && <span>{account.state_message}</span>}
+        {level === 'warn' && account.state_message && <span>{td(account.state_message)}</span>}
         {error && <Problem text={error} />}
       </div>
       <div className="srow-actions">

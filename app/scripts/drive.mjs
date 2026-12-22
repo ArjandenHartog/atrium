@@ -36,6 +36,8 @@ export async function launch({
   const flags = [
     `--user-data-dir=${profile}`,
     `--remote-debugging-port=${port}`,
+    // The scripts look for English texts, whatever language the computer speaks.
+    '--lang=en-US',
     ...(packaged ? ['--atrium-dev'] : []),
     ...args,
   ]

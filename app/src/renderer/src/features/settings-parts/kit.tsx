@@ -1,3 +1,4 @@
+import { td } from '@/lib/i18n'
 import { CircleAlert } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import type { SettingsSection } from '@/store/types'
@@ -116,7 +117,7 @@ export function Segmented<T extends string | number>({
 export function Problem({ text }: { text: string }) {
   return (
     <p className="sproblem" role="alert">
-      <CircleAlert size={14} aria-hidden="true" /> {text}
+      <CircleAlert size={14} aria-hidden="true" /> {td(text)}
     </p>
   )
 }

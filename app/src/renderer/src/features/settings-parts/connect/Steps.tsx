@@ -2,6 +2,7 @@ import { CircleAlert, CircleCheck, ExternalLink, Eye, EyeOff, RefreshCw } from '
 import QRCode from 'qrcode'
 import { useEffect, useMemo, useState } from 'react'
 import type { LoginField, LoginStep } from '@/api/types'
+import { td } from '@/lib/i18n'
 import { useStore } from '@/store'
 import { hasSpaces } from '../../dialogs/SpacesDialog'
 
@@ -17,7 +18,7 @@ export function Problem({ text, children }: { text: string; children?: React.Rea
 
 /** Network texts come with markdown ticks and "Messages’s"; neither reads well on screen. */
 export function tidy(text: string): string {
-  return text.replace(/`/g, '').replace(/s’s\b/g, 's’')
+  return td(text.replace(/`/g, '').replace(/s’s\b/g, 's’'))
 }
 
 /** Turns raw errors from the core into something a person can act on. */

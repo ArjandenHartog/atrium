@@ -44,6 +44,7 @@ import { Popover } from '@/components/Popover'
 import { useAllConversations, useVisibleConversations } from '@/hooks/useConversations'
 import { useNow } from '@/hooks/useNow'
 import { useOnline } from '@/hooks/useOnline'
+import { td } from '@/lib/i18n'
 import { connectedCount, healthLines } from '@/lib/health'
 import { formatShortcut } from '@/lib/keys'
 import { labelsOf } from '@/lib/labels'
@@ -659,7 +660,7 @@ function Health() {
         const state = account?.state
         const signIn = state === 'bad_credentials' || state === 'logged_out'
         return (
-          <span key={line.accountId} title={accounts[line.accountId]?.state_message}>
+          <span key={line.accountId} title={td(account?.state_message ?? '')}>
             <span className={`status-dot ${line.level}`} />
             <span className="truncate">{line.text}</span>
             {line.reconnect && (

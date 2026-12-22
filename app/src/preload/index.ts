@@ -24,6 +24,7 @@ const bridge: AtriumBridge = {
   openLoginWindow: (params: LoginWindowParams) => ipcRenderer.invoke(IPC.openLoginWindow, params),
   setBadgeCount: (count: number) => ipcRenderer.send(IPC.setBadgeCount, count),
   setTheme: (mode: ThemeMode) => ipcRenderer.send(IPC.setTheme, mode),
+  setLanguage: (language: 'en' | 'nl') => ipcRenderer.send(IPC.setLanguage, language),
   notify: (payload: NotifyPayload) => ipcRenderer.send(IPC.notify, payload),
   onNotificationClick: (listener) => subscribe<string>(IPC.notificationClick, listener),
   setZoom: (factor) => webFrame.setZoomFactor(factor),

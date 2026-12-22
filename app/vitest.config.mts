@@ -9,5 +9,9 @@ export default defineConfig({
     },
   },
   // A fixed zone keeps date formatting the same on every machine and in CI.
-  test: { environment: 'node', include: ['src/**/*.test.ts'], env: { TZ: 'Europe/Amsterdam' } },
+  test: {
+    environment: 'node',
+    include: ['src/**/*.test.ts', 'i18n/**/*.test.ts'],
+    env: { TZ: 'Europe/Amsterdam' },
+  },
 })

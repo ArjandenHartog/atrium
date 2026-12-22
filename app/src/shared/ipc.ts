@@ -117,6 +117,8 @@ export interface AtriumBridge {
   openLoginWindow(params: LoginWindowParams): Promise<LoginWindowResult>
   setBadgeCount(count: number): void
   setTheme(mode: ThemeMode): void
+  /** The language of the tray, the Mac menu and native dialogs. */
+  setLanguage(language: 'en' | 'nl'): void
   notify(payload: NotifyPayload): void
   /** Scales the whole window; 1 is normal. */
   setZoom(factor: number): void
@@ -161,6 +163,7 @@ export const IPC = {
   openLoginWindow: 'atrium:open-login-window',
   setBadgeCount: 'atrium:set-badge-count',
   setTheme: 'atrium:set-theme',
+  setLanguage: 'atrium:set-language',
   notify: 'atrium:notify',
   notificationClick: 'atrium:notification-click',
   openChatWindow: 'atrium:open-chat-window',

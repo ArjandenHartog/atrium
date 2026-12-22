@@ -21,6 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - CI, release, CodeQL and Scorecard workflows, issue forms and a pull request template.
 - Discord: sign in with a QR code, the website, or email and password. Direct messages come in by themselves; you choose which servers do, and their channels start under Low priority.
 - Signal, in a build you make yourself with `core/scripts/build-signal.ps1` ([docs/signal.md](docs/signal.md)). The normal build stays pure Go and lists it as planned.
+- Dutch. The interface follows the language of your computer, or pick one under Settings, System. Times you type for a reminder work in Dutch too ("vrijdag 9 uur"). Account and sync is still in English.
 - Encrypted backups and restore (Settings, System): one file, one password, nothing leaves your computer.
 - "Get older messages" at the top of a chat asks the network for messages from before the first import.
 - A view-once message is a small card ("Open it on your phone") instead of a long grey line. Its content is not kept.

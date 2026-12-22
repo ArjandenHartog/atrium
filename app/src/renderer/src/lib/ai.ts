@@ -1,10 +1,11 @@
+import { td } from '@/lib/i18n'
 import { useStore } from '@/store'
 
 /** The text of a failed desktop call without Electron's 'Error invoking remote method' wrapper. */
 export function bridgeError(error: unknown, fallback: string): string {
   const text = error instanceof Error ? error.message : ''
   const clean = text.replace(/^Error invoking remote method '[^']*': (Error: )?/, '').trim()
-  return clean || fallback
+  return td(clean) || fallback
 }
 
 /** Asks the user's own AI service. The key stays in the main process. */

@@ -480,7 +480,7 @@ export function createConversationActions(set: Set, get: Get): ConversationActio
         const saved = await getClient().saveReminder(reminder.id ?? newTxnId(), reminder)
         set((s) => ({ dialog: null, reminders: { ...s.reminders, [saved.id]: saved } }))
         get().showToast(
-          `Reminder set for ${formatWake(saved.at, Date.now()).replace(/^at |^on /, '')}`,
+          `Reminder set for ${formatWake(saved.at, Date.now()).replace(/^(at|on|om|op) /, '')}`,
         )
       } catch (error) {
         get().showToast(error instanceof Error ? error.message : 'Could not set the reminder', {
