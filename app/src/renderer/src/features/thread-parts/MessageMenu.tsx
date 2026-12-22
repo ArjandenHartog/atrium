@@ -88,7 +88,7 @@ export function MessageMenu({
   const failed = message.status === 'failed'
   const live = !message.deleted
   const hasText = message.text !== '' && !isViewOnce(message)
-  const media = message.attachments.filter((a) => !a.url.startsWith('blob:'))
+  const media = message.attachments.filter((a) => !a.state && !a.url.startsWith('blob:'))
 
   const run = (action: () => void) => (): void => {
     onClose()
