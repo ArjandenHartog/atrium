@@ -98,3 +98,51 @@ func (s *Store) UnclearNotices(ctx context.Context) map[string]string {
 	}
 	return out
 }
+
+// isQueued finds messages with a file that still has to come in. The index messages_queued has the
+// same words, which is what makes SQLite use it.
+const isQueued = `instr(attachments, '"state":"queued"') > 0`
+
+// QueuedMedia lists messages of a network with a file that still has to come in, newest first.
+func (s *Store) QueuedMedia(ctx context.Context, network string, limit int) ([]string, error) {
+	rows, err := s.r.QueryContext(ctx, `
+		SELECT id FROM messages WHERE `+isQueued+` AND deleted = 0
+			AND (SELECT network FROM chats WHERE chats.id = messages.chat_id) = ?
+		ORDER BY ts DESC LIMIT ?`, network, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// ReplaceAttachment changes the one attachment of a message that has this RetryRef. The message is
+// read again inside, so two files of one message that come in together do not undo each other.
+func (s *Store) ReplaceAttachment(ctx context.Context, id, ref string, a model.Attachment) (*model.Message, error) {
+	a.URL = ""
+	raw, err := json.Marshal(a)
+	if err != nil {
+		return nil, err
+	}
+	res, err := s.w.ExecContext(ctx, `
+		UPDATE messages SET attachments = (
+			SELECT json_group_array(json(CASE WHEN json_extract(value, '$.retry_ref') = ?2 THEN ?3 ELSE value END))
+			FROM json_each(messages.attachments))
+		WHERE id = ?1 AND deleted = 0
+			AND EXISTS (SELECT 1 FROM json_each(messages.attachments) WHERE json_extract(value, '$.retry_ref') = ?2)`, id, ref, string(raw))
+	if err != nil {
+		return nil, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, ErrNotFound
+	}
+	return s.emitMessage(ctx, id)
+}

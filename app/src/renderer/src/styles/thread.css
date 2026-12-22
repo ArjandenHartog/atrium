@@ -1405,3 +1405,13 @@
 .file-missing [role='alert'] {
   color: var(--danger);
 }
+
+/* A photo that is here in a moment. */
+.tile-coming {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  border-radius: var(--r-lg);
+  background: var(--field);
+}

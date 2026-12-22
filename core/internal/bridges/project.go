@@ -330,6 +330,10 @@ func (mx *localMX) attachments(ctx context.Context, mc *event.MessageEventConten
 		return []model.Attachment{refusedAttachment(reason, token, kind, model.CleanFileName(firstNonEmpty(mc.FileName, mc.Body)), mc.Info)}
 	}
 	a := model.Attachment{ID: mid, Kind: kind, Name: model.CleanFileName(firstNonEmpty(mc.FileName, mc.Body))}
+	_, later := parseLater(mid)
+	if later {
+		a.ID, a.RetryRef = "", mid
+	}
 	if mc.Info != nil {
 		a.Mime = mc.Info.MimeType
 		a.Size = int64(mc.Info.Size)
@@ -340,7 +344,10 @@ func (mx *localMX) attachments(ctx context.Context, mc *event.MessageEventConten
 		a.Waveform = audio.Waveform
 		a.DurationMS = max(a.DurationMS, audio.Duration)
 	}
-	if a.Mime == "" {
+	if later {
+		a.State = laterState(a.Size)
+	}
+	if a.Mime == "" && !later {
 		if meta, err := mx.m.store.GetMediaMeta(ctx, mid); err == nil {
 			a.Mime = meta.Mime
 		}
@@ -409,6 +416,7 @@ func (mx *localMX) insertMessage(ctx context.Context, n store.NewMessage) error 
 		return nil
 	}
 	_, err := mx.m.store.InsertMessage(ctx, n)
+	mx.later.kick("")
 	return err
 }
 
@@ -423,4 +431,5 @@ func (mx *localMX) flushBatch(ctx context.Context, b *messageBatch) {
 	if _, err := mx.m.store.InsertMessages(ctx, msgs); err != nil {
 		mx.log.Warn().Err(err).Int("messages", len(msgs)).Msg("Failed to store backfilled messages")
 	}
+	mx.later.kick("")
 }

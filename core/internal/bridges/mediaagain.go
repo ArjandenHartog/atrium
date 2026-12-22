@@ -35,6 +35,7 @@ func (mx *localMX) applyEdit(ctx context.Context, msgID string, evtType event.Ty
 	if kind != "" {
 		if atts := mx.attachments(ctx, nc, kind); len(atts) > 0 {
 			done, err := mx.m.store.FillNotice(ctx, msgID, "media", text, html, atts)
+			mx.later.kick("")
 			if err != nil || done {
 				return err
 			}
