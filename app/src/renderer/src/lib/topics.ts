@@ -20,7 +20,7 @@ const FILLER = new Set(
     'worden wordt zal ze zeg zeggen zeker zelf zie zien zij zijn zin zit zo zoals zoiets zou zouden zullen zeer dankje ' +
     'dankjewel bedankt thanks thx gisteren ochtend middag avond minuten dagen dag maandag dinsdag woensdag donderdag ' +
     'vrijdag zaterdag zondag januari februari maart april mei juni juli augustus september oktober november december ' +
-    'about after again all also always and any are ask back because been before being but can come could day did does doing ' +
+    'about after again all already also always and any are ask back because been before being but can come could day did does doing ' +
     'done don dont down each else even ever every few fine for from get gets getting give going gone gonna good got great had ' +
     'has have having hello her here hey him his how into its just keep know last later let like little look looks lot made ' +
     'make many maybe mean might more most much must need never new next nice not nothing now off okay one only other our out ' +
@@ -120,8 +120,8 @@ export function topicsOf(talks: Message[][]): Topic[] {
     for (const [key, score] of best) {
       if (words.length === 3 || score < top * 0.55) break
       const said = counts[i]!.get(key)!
-      // One plain word, said once, is no topic yet.
-      if (said.n === 1 && said.weight < 2 && talk.length > 3 && words.length > 0) continue
+      // A plain word that is said once is no topic, however rare it is.
+      if (said.n === 1 && said.weight < 2) continue
       if (words.some((w) => w.toLowerCase().includes(key) || key.includes(w.toLowerCase())))
         continue
       words.push(said.text)

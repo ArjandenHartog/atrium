@@ -208,7 +208,7 @@ button.seen:hover {
   font-weight: var(--fw-medium);
 }
 
-.moment-facts {
+.moment-card > .moment-facts {
   display: flex;
   flex-wrap: wrap;
   gap: 2px 10px;
@@ -216,7 +216,7 @@ button.seen:hover {
   font-size: var(--fs-sm);
 }
 
-.moment-facts > span {
+.moment-card > .moment-facts > span {
   display: inline-flex;
   align-items: center;
   gap: 4px;

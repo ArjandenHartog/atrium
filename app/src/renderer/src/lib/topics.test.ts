@@ -24,6 +24,10 @@ describe('topics', () => {
     expect(trip!.words[0]).toBe('Bastogne')
     expect(house!.key?.id).toBe('a')
   })
+  it('does not take a word that is said once for a topic', () => {
+    const talk = [say('a', 'Packing my swimming stuff'), say('b', 'bring some coffee')]
+    expect(topicsOf([talk])[0]!.words).toEqual([])
+  })
   it('has no topic for small talk', () => {
     expect(topicsOf([[say('a', 'ok'), say('b', 'haha ja')]])[0]).toMatchObject({ words: [] })
   })
