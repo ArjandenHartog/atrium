@@ -1,18 +1,15 @@
 // Draws the Atrium logo (the same SVG as components/Logo.tsx) into the icon files.
 // Run with Electron itself, nothing to install:  npx electron scripts/make-icons.cjs
 const { app, BrowserWindow } = require('electron')
-const { mkdirSync, writeFileSync } = require('node:fs')
+const { mkdirSync, readFileSync, writeFileSync } = require('node:fs')
 const { join } = require('node:path')
 
 const root = join(__dirname, '..')
-const ARCHES = 'M16 49V31a16 16 0 0 1 32 0v18M27 49V33a5 5 0 0 1 10 0v16'
-
-const logo = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="17" fill="#4F46E5"/>
-  <path d="${ARCHES}" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round"/></svg>`
-// Menu bar icon: only the arches, black on transparent, macOS tints it.
+const logo = readFileSync(join(root, 'src/renderer/src/components/atrium.svg'), 'utf8')
+// macOS tints the silhouette. Leave a gap between the arch and the folded tail.
 const template = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="8 8 48 48">
-  <path d="${ARCHES}" fill="none" stroke="#000" stroke-width="5.5" stroke-linecap="round"/></svg>`
+  <path d="M12 46V30A20 20 0 0 1 52 30V35L40 29A8 8 0 0 0 24 30V38L14 47Q12 49 12 46Z"/>
+  <path d="M40 33L52 39Q49 48 38 48H35L28 53V38H36Q40 38 40 33Z"/></svg>`
 
 // Sizes of the ICO file, stored as PNG (Windows Vista and later).
 const ICO_SIZES = [16, 24, 32, 48, 64, 128, 256]
