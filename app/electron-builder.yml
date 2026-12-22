@@ -76,6 +76,8 @@ linux:
   icon: build/icon.png
   category: Network;InstantMessaging;Chat
   maintainer: Atrium contributors
+  # Lets the desktop link the window to the menu entry, so the dock shows the right icon.
+  syncDesktopName: true
   synopsis: One calm inbox for all your chats
   target:
     - AppImage

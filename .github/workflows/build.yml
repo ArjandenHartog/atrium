@@ -80,6 +80,7 @@ jobs:
     needs: core
     runs-on: ${{ matrix.runner }}
     strategy:
+      fail-fast: false
       matrix:
         include:
           - { os: linux, arch: x64, core: linux-amd64, runner: ubuntu-latest }
