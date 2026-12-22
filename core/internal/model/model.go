@@ -383,6 +383,16 @@ type Reaction struct {
 	Count   int      `json:"count"`
 	Me      bool     `json:"me"`
 	Senders []string `json:"senders"`
+	// People is who reacted, with a photo when there is one. In the order of Senders.
+	People []Reactor `json:"people"`
+}
+
+// Reactor is a person behind a reaction.
+type Reactor struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	AvatarURL string `json:"avatar_url,omitempty"`
+	Me        bool   `json:"me"`
 }
 
 type Sender struct {

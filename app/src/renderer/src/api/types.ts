@@ -311,6 +311,8 @@ export interface Reaction {
   count: number
   me: boolean
   senders: string[]
+  /** Who reacted; left out by an optimistic update until the core answers. */
+  people?: { id: string; name: string; avatar_url?: string; me: boolean }[]
 }
 
 export type MessageStatus = 'pending' | 'sent' | 'delivered' | 'read' | 'failed'

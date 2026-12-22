@@ -38,6 +38,7 @@ const bridge: AtriumBridge = {
   searchGifs: (query) => ipcRenderer.invoke(IPC.searchGifs, query),
   downloadGif: (id) => ipcRenderer.invoke(IPC.downloadGif, id),
   saveMedia: (files) => ipcRenderer.invoke(IPC.saveMedia, files),
+  openPdf: (file) => ipcRenderer.invoke(IPC.openPdf, file),
   t3Installed: () => ipcRenderer.invoke(IPC.t3Installed),
   t3Threads: () => ipcRenderer.invoke(IPC.t3Threads),
   t3Files: (files) => ipcRenderer.invoke(IPC.t3Files, files),

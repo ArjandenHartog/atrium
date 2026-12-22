@@ -11,6 +11,7 @@ import { displayName } from '@/lib/files'
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import type { Attachment, GeoLocation, LinkPreview, Message } from '@/api/types'
 import { getClient } from '@/api/session'
+import { bridgeError } from '@/lib/ai'
 import { mapUrl } from '@/lib/location'
 import { formatFileSize } from '@/lib/time'
 import { useStore } from '@/store'
@@ -127,55 +128,104 @@ function Tile({
   )
 }
 
-function Grid({ items, message }: { items: Attachment[]; message: Message }) {
+interface Shot {
+  attachment: Attachment
+  message: Message
+}
+
+function Grid({ items }: { items: Shot[] }) {
   if (items.length === 1) {
-    const only = items[0] as Attachment
+    const { attachment, message } = items[0] as Shot
     return (
       <Tile
-        attachment={only}
+        attachment={attachment}
         message={message}
-        style={singleSize(only)}
-        width={Number(singleSize(only).width) || MAX_W}
+        style={singleSize(attachment)}
+        width={Number(singleSize(attachment).width) || MAX_W}
       />
     )
   }
   const shown = items.slice(0, 6)
   return (
     <div className={`media-grid n${shown.length}`}>
-      {shown.map((a, i) => (
-        <Tile
-          key={a.id}
-          attachment={a}
-          message={message}
-          width={shown.length === 2 || shown.length === 4 ? 150 : 200}
-          extra={i === 5 && items.length > 6 ? items.length - 6 : undefined}
-        />
+      {shown.map(({ attachment: a, message }, i) => (
+        <div
+          key={a.id || a.retry_ref || `${message.id}:${i}`}
+          className="cell"
+          data-of={message.id}
+        >
+          {a.state ? (
+            <NotDownloaded attachment={a} message={message} />
+          ) : (
+            <Tile
+              attachment={a}
+              message={message}
+              width={shown.length === 2 || shown.length === 4 ? 180 : 240}
+              extra={i === 5 && items.length > 6 ? items.length - 6 : undefined}
+            />
+          )}
+        </div>
       ))}
     </div>
   )
 }
 
+/** Photos and videos of messages that came one after the other, as one picture. */
+export function Album({ messages }: { messages: Message[] }) {
+  return (
+    <Grid
+      items={messages.flatMap((message) =>
+        message.attachments.map((attachment) => ({ attachment, message })),
+      )}
+    />
+  )
+}
+
+const isPdf = (a: Attachment): boolean => a.mime === 'application/pdf' || /\.pdf$/i.test(a.name)
+
 function FileCard({ attachment: a }: { attachment: Attachment }) {
   const ext = (a.name.split('.').pop() ?? '').slice(0, 4).toUpperCase()
+  const name = displayName(a.name) || 'File'
+  const reader = isPdf(a) && !!window.atrium?.openPdf
+  const save = (): void => void saveAttachments([a])
+  const read = (): void =>
+    void window
+      .atrium!.openPdf({ url: srcOf(a), name: /\.pdf$/i.test(a.name) ? a.name : `${name}.pdf` })
+      .catch((e: unknown) =>
+        useStore.getState().showToast(bridgeError(e, 'Could not open this PDF'), { tone: 'error' }),
+      )
   return (
-    <button
-      type="button"
-      className="file"
-      aria-label={`Save ${displayName(a.name) || 'file'}`}
-      onClick={() => void saveAttachments([a])}
-    >
-      <span className="file-icon" aria-hidden="true">
-        <FileIcon size={20} />
-        {ext && ext !== a.name.toUpperCase() && <i>{ext}</i>}
-      </span>
-      <span className="file-text">
-        <span className="truncate">
-          <bdi>{displayName(a.name) || 'File'}</bdi>
+    <div className="file-row">
+      <button
+        type="button"
+        className="file"
+        aria-label={reader ? `Open ${name}` : `Save ${name}`}
+        onClick={reader ? read : save}
+      >
+        <span className="file-icon" aria-hidden="true">
+          <FileIcon size={20} />
+          {ext && ext !== a.name.toUpperCase() && <i>{ext}</i>}
         </span>
-        {a.size !== undefined && <span>{formatFileSize(a.size)}</span>}
-      </span>
-      <Download size={16} aria-hidden="true" />
-    </button>
+        <span className="file-text">
+          <span className="truncate">
+            <bdi>{name}</bdi>
+          </span>
+          {a.size !== undefined && <span>{formatFileSize(a.size)}</span>}
+        </span>
+        {!reader && <Download size={16} aria-hidden="true" />}
+      </button>
+      {reader && (
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label={`Save ${name}`}
+          title="Save"
+          onClick={save}
+        >
+          <Download size={16} />
+        </button>
+      )}
+    </div>
   )
 }
 
@@ -306,7 +356,7 @@ export function AttachmentList({ message }: { message: Message }) {
           draggable={false}
         />
       ))}
-      {visual.length > 0 && <Grid items={visual} message={message} />}
+      {visual.length > 0 && <Grid items={visual.map((attachment) => ({ attachment, message }))} />}
       {audio.map((a) => (
         <div key={a.id} className="bubble audio-bubble">
           <VoicePlayer

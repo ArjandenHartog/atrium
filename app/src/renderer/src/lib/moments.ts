@@ -56,28 +56,47 @@ type Talk = { index: number; messages: Message[] }
  */
 export function pauseOf(gaps: number[]): number {
   const quiet = gaps.filter((g) => g > 2 * MIN).sort((a, b) => a - b)
-  const typical = quiet[Math.floor(quiet.length * 0.6)] ?? 0
+  // A handful of pauses says nothing about what is usual here.
+  const typical = quiet.length < 8 ? 0 : quiet[Math.floor(quiet.length * 0.6)]!
   return Math.min(6 * 60 * MIN, Math.max(20 * MIN, typical))
 }
 
-const shared = (a: Message[], b: Message[]): number => {
-  const words = new Set(a.slice(-8).flatMap((m) => termsOf(m).map((x) => x.key)))
+/** Words that come back in most stretches of a chat: they do not tie two of them together. */
+function usual(parts: Talk[]): Set<string> {
+  const counts = new Map<string, number>()
+  for (const { messages } of parts) {
+    for (const key of new Set(messages.flatMap((m) => termsOf(m).map((x) => x.key))))
+      counts.set(key, (counts.get(key) ?? 0) + 1)
+  }
+  return new Set([...counts].filter(([, n]) => n > 2 && n > parts.length / 2).map(([key]) => key))
+}
+
+const shared = (a: Message[], b: Message[], common: Set<string>): number => {
+  const words = new Set(
+    a.slice(-8).flatMap((m) => termsOf(m).flatMap((x) => (common.has(x.key) ? [] : x.key))),
+  )
   return b.slice(0, 4).filter((m) => termsOf(m).some((x) => words.has(x.key))).length
 }
 
 /** Whether someone picks up what was said before the pause: a reply to it, or its words. */
-function continues(before: Message[], after: Message[], gap: number, pause: number): boolean {
+function continues(
+  before: Message[],
+  after: Message[],
+  gap: number,
+  pause: number,
+  common: Set<string>,
+): boolean {
   if (gap > pause * 3 || gap > 12 * 60 * MIN) return false
   const ids = new Set(before.map((m) => m.id))
   return (
     after.slice(0, 3).some((m) => m.reply_to && ids.has(m.reply_to.id)) ||
-    shared(before, after) >= 2
+    shared(before, after, common) >= 2
   )
 }
 
 function split(items: TimelineItem[]): Talk[] {
   const rows = items.flatMap((item, index) =>
-    item.type === 'message' ? [{ index, m: item.message }] : [],
+    item.type === 'message' ? (item.album ?? [item.message]).map((m) => ({ index, m })) : [],
   )
   const gaps = rows.slice(1).map((r, i) => r.m.timestamp - rows[i]!.m.timestamp)
   const pause = pauseOf(gaps)
@@ -87,10 +106,11 @@ function split(items: TimelineItem[]): Talk[] {
     if (gap >= pause) parts.push({ index, messages: [m], gap })
     else parts.at(-1)!.messages.push(m)
   })
+  const common = usual(parts)
   const talks: (Talk & { gap: number })[] = []
   for (const part of parts) {
     const before = talks.at(-1)
-    if (before && continues(before.messages, part.messages, part.gap, pause))
+    if (before && continues(before.messages, part.messages, part.gap, pause, common))
       before.messages.push(...part.messages)
     else talks.push({ ...part, messages: [...part.messages] })
   }
@@ -151,7 +171,8 @@ export function findMoments(items: TimelineItem[]): Moment[] {
       const name = who(m)
       return name ? `${name}: ${readable(m)}` : readable(m)
     }
-    const named = words.length > 0 && messages.length > 1
+    // Two messages are a question and its answer: those say more than a topic.
+    const named = words.length > 0 && messages.length > 2
     const title = words.join(', ')
     // Without a topic the first line is the title, and what followed is worth more than a repeat.
     const second = named ? (key ?? first) : messages.find((m) => m !== first && !m.deleted)
