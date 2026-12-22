@@ -20,6 +20,7 @@ import { codeIn } from '@/lib/facts'
 import { plainText, richText } from '@/lib/richtext'
 import { formatClock, formatSpan } from '@/lib/time'
 import { useStore } from '@/store'
+import { Foldable } from './thread-parts/Foldable'
 import { Album, AttachmentList, LinkCard, LocationCard } from './thread-parts/Attachments'
 import { ContactCards, ForwardedLabel } from './thread-parts/Contacts'
 import { fullDate } from './thread-parts/format'
@@ -274,7 +275,9 @@ export const MessageRow = memo(function MessageRow(props: MessageRowProps) {
                     <Ban size={13} aria-hidden="true" /> Message deleted
                   </>
                 ) : (
-                  <span className="msg-text">{content}</span>
+                  <Foldable message={m} open={highlighted}>
+                    {content}
+                  </Foldable>
                 )}
                 {m.edited_at && !m.deleted && (
                   <button
