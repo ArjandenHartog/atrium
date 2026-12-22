@@ -15,6 +15,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Long messages are folded, with Show more for the rest. A search hit opens them by itself.
 - Chats you have read are quieter in the inbox, and the message field has its text on top and its buttons below. Compact keeps it on one line.
 - Esc closes the open chat, also from the message field. What you typed stays as a draft.
+- Microsoft Teams: sign in on the Microsoft page or with a code in your browser, for work, school and personal accounts. Direct, group and meeting chats come in, and channels start under Low priority. No calls or meetings. Not yet tested with a real account.
 - Settings are easier to find: the menu is grouped and has icons, every page says what is on it, and the search (Ctrl+F) also finds shortcuts, puts the best match first and works with the arrow keys.
 - What's new: every beta and release lists what changed in it, on GitHub and in Settings, About. The app has the list with it, so it works offline.
 - Snapchat: sign in on the website, then read, send, answer and delete text messages, react, and see the photos, videos and voice messages in a chat. Atrium runs the official Snapchat for Web in the background for it. A Snap shows as a card and is never opened ([docs/faq.md](docs/faq.md#how-does-snapchat-work)). Not yet tested with a real account.
