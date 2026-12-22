@@ -15,23 +15,25 @@ With an Instagram account connected, Atrium also asks Instagram for the stories 
 
 That is all. There is no Atrium account you have to create, no server of ours that the app contacts unless you open or use sync, no analytics, no crash reports and no ads. The app does not load images or fonts from the internet: its content security policy only allows the local core.
 
+**Send to T3 Code** (only shown when that app is on your computer) hands the messages you choose to T3 Code, which gives them to the AI service you use there once you press send. Files go along as a copy in the `atrium-t3code` folder of your temporary files, and copies older than a week are removed the next time. To show your threads, Atrium reads their titles from T3 Code's own files on your computer; they go nowhere.
+
 If you set a proxy in Settings, the connections to the networks, the update check and download, and the two optional things above go through it. The connection between the app and the core on your own computer never does.
 
 ## What is stored on your computer
 
 The app keeps its files in its data folder: `%APPDATA%\Atrium` on Windows, `~/Library/Application Support/Atrium` on macOS and `~/.config/Atrium` on Linux (or the folder of your choice if you start the core yourself with `--data-dir`).
 
-| What | Where | Notes |
-| --- | --- | --- |
-| Accounts, chats, messages, contacts, labels, reminders, scheduled messages, search index | `core/atrium.db` (SQLite) | Text of messages and names are stored in clear. |
-| Pictures, files, voice messages, avatars | `core/media/`, named by content hash | Served only to the local app. |
-| Network sessions and keys (what keeps you logged in) | `core/bridges/<network>.db` | Kept by the connectors. Anyone who can read this folder can act as you on that network. |
-| Telegram API keys, if you entered them | `core/bridges/telegram-app.json` | Readable only by your user account. |
-| AI and GIF keys | `secrets.json` | Encrypted by your system keychain. If the system has none, the app refuses to save them. |
-| Settings, drafts, snippets, shortcuts | The web storage of the app window | No message history. Drafts are the text you started typing. With a sync account, most of these (not the address of an AI service, not keys) also go to your sync server, encrypted. |
-| Sync sign-in (session and the key of your sync account) | `core/sync/credentials.json` | Sealed with DPAPI on Windows, so a copy on another Windows user or computer is useless. On macOS and Linux it is only readable by your user (mode 0600), with no keychain use yet. Anything running as you can read it. |
-| Window position and desktop settings (tray, start at login, shortcut, proxy, automatic updates) | `window-state.json`, `desktop-settings.json` | A proxy password, if you set one, is part of that address: prefer a proxy without one. |
-| Logs | Printed by the core while the app runs | Meant to hold no message text, tokens or phone numbers. Check before you share one. |
+| What                                                                                            | Where                                        | Notes                                                                                                                                                                                                                   |
+| ----------------------------------------------------------------------------------------------- | -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Accounts, chats, messages, contacts, labels, reminders, scheduled messages, search index        | `core/atrium.db` (SQLite)                    | Text of messages and names are stored in clear.                                                                                                                                                                         |
+| Pictures, files, voice messages, avatars                                                        | `core/media/`, named by content hash         | Served only to the local app.                                                                                                                                                                                           |
+| Network sessions and keys (what keeps you logged in)                                            | `core/bridges/<network>.db`                  | Kept by the connectors. Anyone who can read this folder can act as you on that network.                                                                                                                                 |
+| Telegram API keys, if you entered them                                                          | `core/bridges/telegram-app.json`             | Readable only by your user account.                                                                                                                                                                                     |
+| AI and GIF keys                                                                                 | `secrets.json`                               | Encrypted by your system keychain. If the system has none, the app refuses to save them.                                                                                                                                |
+| Settings, drafts, snippets, shortcuts                                                           | The web storage of the app window            | No message history. Drafts are the text you started typing. With a sync account, most of these (not the address of an AI service, not keys) also go to your sync server, encrypted.                                     |
+| Sync sign-in (session and the key of your sync account)                                         | `core/sync/credentials.json`                 | Sealed with DPAPI on Windows, so a copy on another Windows user or computer is useless. On macOS and Linux it is only readable by your user (mode 0600), with no keychain use yet. Anything running as you can read it. |
+| Window position and desktop settings (tray, start at login, shortcut, proxy, automatic updates) | `window-state.json`, `desktop-settings.json` | A proxy password, if you set one, is part of that address: prefer a proxy without one.                                                                                                                                  |
+| Logs                                                                                            | Printed by the core while the app runs       | Meant to hold no message text, tokens or phone numbers. Check before you share one.                                                                                                                                     |
 
 A downloaded update waits outside the data folder until it is installed: in `%LOCALAPPDATA%\atrium-app-updater` on Windows, in `~/.cache/atrium-app-updater` on Linux and beside the app on macOS. It holds no data of yours.
 
