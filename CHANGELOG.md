@@ -42,11 +42,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Discord: sign in with a QR code, the website, or email and password. Direct messages come in by themselves; you choose which servers do, and their channels start under Low priority.
 - Signal. The installers have it; a core you build with `make core` stays pure Go and lists it as planned, see [docs/signal.md](docs/signal.md) for the build with Signal.
 - Send to T3 Code, when it is on your computer: puts messages, with your question and their files, in the message box of the thread you had open last, another one or a new one. The middle mouse button on a message, or the button next to it, does it at once for the thread you had open last. Nothing is sent until you do that there.
+- Older messages come in by themselves when you scroll up, without a button.
+- All of WhatsApp (Numbers page): adds the older messages that WhatsApp already gave this computer. For everything before that Atrium can ask your phone, chat by chat, after you say so: WhatsApp then shows a notification on your phone for every 50 messages. Both go on after a restart. Photos and files from more than a month ago come when you look at them.
+- Numbers: how much you wrote with each person and group, per year or in all, with who starts, how fast you answer, your hours and your emoji. And a Wrapped of the year. Everything is counted on your own computer.
 - Dutch. The interface follows the language of your computer, or pick one under Settings, System. Times you type for a reminder work in Dutch too ("vrijdag 9 uur"). Account and sync is still in English.
 - WhatsApp files over 25 MB wait until you click Download, also after a restart, and Atrium asks your phone for them when they left the servers. Smaller ones still come in by themselves, now after the message instead of before it.
 - Instagram stories on the Status page, next to the WhatsApp updates. Atrium asks for them now and then and when you open the page, does not tell anyone that you looked, and removes them after a day. While it looks, the page shows where they will appear.
 - Encrypted backups and restore (Settings, System): one file, one password, nothing leaves your computer.
-- "Get older messages" at the top of a chat asks the network for messages from before the first import.
 - A view-once message is a small card ("Open it on your phone") instead of a long grey line. Its content is not kept.
 - New chat finds people by name on networks that can search, not only in your address book.
 - Optional: repeat pin, mute and mark as unread on the network itself (Settings, Accounts).
@@ -65,6 +67,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Importing older messages no longer clears the unread count of a chat, and leaves no gap in a chat that is open.
 - Updating on Windows shows a window with its progress instead of nothing, and Atrium opens again by itself when it is done, also after an update that went in when you quit. It takes less than half as long, and an old version started in the meantime says so and steps aside instead of holding the update up for minutes.
 - When several newer versions came out, Restart to update installs the newest one at once, instead of one after another.
 - "Copy text" and the other copy buttons work again in the desktop app. They always said "Could not copy".

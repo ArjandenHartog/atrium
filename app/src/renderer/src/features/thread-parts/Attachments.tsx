@@ -8,7 +8,7 @@ import {
   Play,
 } from 'lucide-react'
 import { displayName } from '@/lib/files'
-import { useEffect, useState, type CSSProperties } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import type { Attachment, GeoLocation, LinkPreview, Message } from '@/api/types'
 import { getClient } from '@/api/session'
 import { mapUrl } from '@/lib/location'
@@ -220,10 +220,38 @@ function NotDownloaded({ attachment: a, message }: { attachment: Attachment; mes
       .catch((e: unknown) => setError(e instanceof Error ? e.message : 'Could not download it'))
       .finally(() => setAsking(false))
   }
-  // A small photo is here in a moment: keep its place, so the chat does not jump.
-  if (coming && isVisual(a) && !(a.size && a.size > LARGE)) {
+  // An old photo or sticker comes when someone looks at it, which is longer than scrolling past.
+  const place = useRef<HTMLDivElement>(null)
+  const small = (isVisual(a) || a.kind === 'sticker') && !(a.size && a.size > LARGE)
+  const waits = small && a.state === 'on_demand' && !error
+  const latest = useRef(fetchIt)
+  useEffect(() => {
+    latest.current = fetchIt
+  })
+  useEffect(() => {
+    const el = place.current
+    if (!waits || !el) return
+    let timer = 0
+    const watcher = new IntersectionObserver(([entry]) => {
+      window.clearTimeout(timer)
+      if (entry?.isIntersecting) timer = window.setTimeout(() => latest.current(), 500)
+    })
+    watcher.observe(el)
+    return () => {
+      window.clearTimeout(timer)
+      watcher.disconnect()
+    }
+  }, [waits])
+  // Keep the place of what comes in a moment, so the chat does not jump.
+  if (waits || (coming && small)) {
     return (
-      <div className="tile-coming" style={singleSize(a)} role="status" aria-label="Downloading…">
+      <div
+        ref={place}
+        className="tile-coming"
+        style={a.kind === 'sticker' ? { width: 140, height: 140 } : singleSize(a)}
+        role="status"
+        aria-label="Downloading…"
+      >
         <span className="spinner" aria-hidden="true" />
       </div>
     )
