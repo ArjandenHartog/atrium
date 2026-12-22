@@ -87,6 +87,7 @@ export function createConversationActions(set: Set, get: Get): ConversationActio
         cursorKey: key,
         view: 'inbox',
         replyTo: null,
+        selection: null,
         editing: null,
         dialog: null,
         // Files follow you from chat to chat; a search stays while its own hit is opened.
@@ -110,6 +111,7 @@ export function createConversationActions(set: Set, get: Get): ConversationActio
         ahead: [],
         highlightId: null,
         replyTo: null,
+        selection: null,
         editing: null,
         side: null,
       }))

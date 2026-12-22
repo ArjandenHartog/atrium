@@ -33,6 +33,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Photos and videos sent one after the other show as one album.
 - Click a reaction to see who reacted with what, with a tab per emoji.
 - A PDF opens in a window of its own, with zoom, search and print. Saving it is the button next to it.
+- Word (.docx), Excel (.xlsx), csv and text files open in such a window too, without Office. Atrium reads them itself; the window runs no scripts and loads nothing from the internet.
+- Select several messages, from the menu of one, to copy, forward, save or delete them together.
+- Phone numbers and IBANs in a message copy with a click, an email address opens your mail program, and "tomorrow at 15:00" goes to your calendar. A message with a sign-in code has a button that copies it.
+- Double-click beside a message to reply to it.
 - The lines beside a chat are whole talks now, with what each was about, the message that says most, and how many messages, photos and links are in it. Worked out on your own computer.
 - Older messages come in by themselves when you scroll up, without a button.
 - All of WhatsApp (Numbers page): Atrium asks your phone for every older message, chat by chat, and goes on after a restart. Photos and files from more than a month ago come when you look at them.
