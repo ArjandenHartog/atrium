@@ -12,8 +12,8 @@ export interface PickedRelease {
   tag: string
   /** The page of the release, always in our own repository. */
   url: string
-  /** File names of the release with their size in bytes. */
-  assets: Map<string, number>
+  /** File names of the release with their size in bytes; null when the answer did not list them. */
+  assets: Map<string, number> | null
 }
 
 /** A beta also looks for newer betas; the "latest release" of GitHub never is one. */
@@ -21,9 +21,9 @@ export function releasesPath(current: string): string {
   return parseVersion(current)?.pre.length ? '/releases?per_page=10' : '/releases/latest'
 }
 
-function assetSizes(value: unknown): Map<string, number> {
+function assetSizes(value: unknown): Map<string, number> | null {
+  if (!Array.isArray(value)) return null
   const sizes = new Map<string, number>()
-  if (!Array.isArray(value)) return sizes
   for (const item of value) {
     const asset = (item ?? {}) as { name?: unknown; size?: unknown }
     if (typeof asset.name === 'string' && typeof asset.size === 'number') {
@@ -66,4 +66,16 @@ export function pickUpdate(
     }
   }
   return best
+}
+
+/**
+ * The releases in GitHub's Atom feed, in the shape `pickUpdate` reads. The API allows 60 questions
+ * an hour per internet address, which an office can use up; the feed has no such limit.
+ */
+export function releasesInFeed(xml: string, repoUrl: string): { tag_name: string }[] {
+  const start = `href="${repoUrl}/releases/tag/`
+  return xml
+    .split(start)
+    .slice(1)
+    .map((part) => ({ tag_name: part.slice(0, part.indexOf('"')) }))
 }

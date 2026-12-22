@@ -22,8 +22,12 @@ export interface FlowDeps {
 }
 
 const CHECK_FAILED = 'Could not check. Look at your internet connection and try again.'
+const CHECK_UNCLEAR = 'GitHub is busy right now. Your internet works; try again later.'
 const DOWNLOAD_FAILED = 'The download did not work. Try again later.'
 const INSTALL_FAILED = 'Could not install the update. Download it from GitHub instead.'
+
+/** GitHub was reached but did not give a usable answer. */
+export class UnclearAnswer extends Error {}
 
 export class UpdateFlow {
   private state: UpdateState
@@ -89,8 +93,9 @@ export class UpdateFlow {
     let release: PickedRelease | null
     try {
       release = await this.deps.find()
-    } catch {
-      if (!ready) this.set({ status: 'error', message: CHECK_FAILED })
+    } catch (error) {
+      const message = error instanceof UnclearAnswer ? CHECK_UNCLEAR : CHECK_FAILED
+      if (!ready) this.set({ status: 'error', message })
       return
     }
     if (ready && (!release || release.version === ready.version)) return

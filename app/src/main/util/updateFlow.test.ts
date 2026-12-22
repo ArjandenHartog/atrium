@@ -2,7 +2,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { UpdateState } from '../../shared/ipc'
 import type { Install } from './installType'
 import type { PickedRelease } from './release'
-import { CHECK_EVERY_MS, FIRST_CHECK_MS, UpdateFlow, type FlowDeps } from './updateFlow'
+import {
+  CHECK_EVERY_MS,
+  FIRST_CHECK_MS,
+  UnclearAnswer,
+  UpdateFlow,
+  type FlowDeps,
+} from './updateFlow'
 
 const release = (version: string): PickedRelease => ({
   version,
@@ -66,6 +72,12 @@ describe('UpdateFlow', () => {
     expect(damaged.subject.getState()).toMatchObject({ status: 'error', version: '2.0.0' })
     await damaged.subject.install(true)
     expect(damaged.deps.apply).not.toHaveBeenCalled()
+  })
+
+  it('does not blame the internet connection when GitHub is busy', async () => {
+    const { subject } = flow({ find: vi.fn(async () => Promise.reject(new UnclearAnswer('503'))) })
+    await subject.check()
+    expect(subject.getState()).toMatchObject({ message: expect.stringContaining('GitHub is busy') })
   })
 
   it('only names a version a copy cannot install', async () => {
