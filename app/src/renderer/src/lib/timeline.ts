@@ -5,7 +5,14 @@ const GROUP_GAP_MS = 5 * 60_000
 
 export type TimelineItem =
   | { type: 'day'; id: string; label: string }
-  | { type: 'network'; id: string; network: NetworkID; dayLabel: string; newDay: boolean }
+  | {
+      type: 'network'
+      id: string
+      network: NetworkID
+      accountId: string
+      dayLabel: string
+      newDay: boolean
+    }
   | { type: 'unread'; id: string; count: number }
   | { type: 'notice'; id: string; message: Message }
   | {
@@ -87,6 +94,7 @@ export function buildTimeline(messages: Message[], options: TimelineOptions): Ti
   // A notice ends a group but not the day, so the day is tracked apart from `prev`.
   let lastTimestamp: number | null = null
   let lastNetwork: NetworkID | null = null
+  let lastAccount: string | null = null
   let lastMessageIndex = -1
 
   for (const message of messages) {
@@ -94,7 +102,10 @@ export function buildTimeline(messages: Message[], options: TimelineOptions): Ti
     // Answers in a thread stay there; the first message shows how many there are.
     if (message.thread_root && message.thread_root !== message.id) continue
     const newDay = lastTimestamp === null || dayDiff(lastTimestamp, message.timestamp) !== 0
-    const newNetwork = options.separateNetworks && message.network !== lastNetwork
+    // A merged timeline says where each run of messages came in: network and account.
+    const newNetwork =
+      options.separateNetworks &&
+      (message.network !== lastNetwork || message.account_id !== lastAccount)
     const dayLabel = formatDayLabel(message.timestamp, options.now)
 
     if (newNetwork) {
@@ -102,6 +113,7 @@ export function buildTimeline(messages: Message[], options: TimelineOptions): Ti
         type: 'network',
         id: `net:${message.id}`,
         network: message.network,
+        accountId: message.account_id,
         dayLabel,
         newDay,
       })
@@ -109,6 +121,7 @@ export function buildTimeline(messages: Message[], options: TimelineOptions): Ti
       items.push({ type: 'day', id: `day:${message.id}`, label: dayLabel })
     }
     lastNetwork = message.network
+    lastAccount = message.account_id
     lastTimestamp = message.timestamp
 
     const unreadHere = message.id === options.firstUnreadId && (options.unreadCount ?? 0) > 0
