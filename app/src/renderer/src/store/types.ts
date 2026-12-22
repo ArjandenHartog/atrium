@@ -290,7 +290,7 @@ export interface Actions {
     request: AgentRequest,
     status: 'accepted' | 'done' | 'declined',
     accountId?: string,
-  ): Promise<void>
+  ): Promise<AgentRequest>
   endAgentLogin(request: AgentRequest): void
 }
 

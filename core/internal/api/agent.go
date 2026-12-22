@@ -30,6 +30,7 @@ func (s *Server) agentHandler() http.Handler {
 	route("POST /v1/agent/accounts/{id}/reconnect", s.reconnect)
 	route("POST /v1/agent/requests", s.agentAsk)
 	route("GET /v1/agent/requests/{id}", s.agentCheck)
+	s.agentChatRoutes(mux, route)
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusForbidden, "forbidden", "An AI agent may not use this part of Atrium")
 	})
@@ -50,24 +51,38 @@ func (s *Server) agentRoutes(route func(string, handlerFunc)) {
 }
 
 func (s *Server) agentAccess(http.ResponseWriter, *http.Request) (any, error) {
-	return map[string]any{"enabled": s.Agent.Enabled(), "command": s.Agent.Command(), "args": []string{"mcp"}}, nil
+	return map[string]any{
+		"enabled": s.Agent.Enabled(), "chats": s.Agent.Chats(),
+		"command": s.Agent.Command(), "args": []string{"mcp"}, "cli": s.Agent.Launcher(),
+	}, nil
 }
 
 func (s *Server) setAgentAccess(w http.ResponseWriter, r *http.Request) (any, error) {
 	var in struct {
-		Enabled *bool `json:"enabled"`
+		Enabled *bool   `json:"enabled"`
+		Chats   *string `json:"chats"`
 	}
 	if err := decode(w, r, &in); err != nil {
 		return nil, err
 	}
-	if in.Enabled == nil {
-		return nil, badRequest("Say whether access is enabled")
+	if in.Enabled == nil && in.Chats == nil {
+		return nil, badRequest("Say whether access is enabled, or what agents may do with chats")
 	}
-	if err := s.Agent.Set(*in.Enabled); err != nil {
-		return nil, err
+	if in.Chats != nil {
+		if err := s.Agent.SetChats(*in.Chats); err != nil {
+			return nil, badRequest(sentence(err.Error()))
+		}
+		if !s.Agent.ChatsAllow(agent.ChatsAsk) {
+			s.agentRequests.DeclineMessages()
+		}
 	}
-	if !*in.Enabled {
-		s.agentRequests.DeclineAll()
+	if in.Enabled != nil {
+		if err := s.Agent.Set(*in.Enabled); err != nil {
+			return nil, err
+		}
+		if !*in.Enabled {
+			s.agentRequests.DeclineAll()
+		}
 	}
 	return s.agentAccess(w, r)
 }
@@ -141,6 +156,14 @@ func (s *Server) answerAgent(w http.ResponseWriter, r *http.Request) (any, error
 	case agent.StatusAccepted, agent.StatusDone, agent.StatusDeclined:
 	default:
 		return nil, badRequest("The status is accepted, done or declined")
+	}
+	if req, err := s.agentRequests.Get(r.PathValue("id")); err == nil && req.Action == agent.ActionMessage {
+		switch in.Status {
+		case agent.StatusAccepted:
+			return agentResult(s.confirmMessage(r, req.ID))
+		case agent.StatusDone:
+			return nil, badRequest("Accept it, then Atrium does it")
+		}
 	}
 	return agentResult(s.agentRequests.Set(r.PathValue("id"), in.Status, in.AccountID))
 }

@@ -119,6 +119,7 @@ type Server struct {
 	tickets ticketBox
 
 	agentRequests *agent.Requests
+	agentPace     pace
 	beeper        *beeper.Importer
 }
 

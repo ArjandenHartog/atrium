@@ -62,7 +62,7 @@ Yes. Choose **Bring accounts over from another app** in Settings, Accounts. You 
 
 ## Can my AI agent set up my accounts?
 
-Yes, once you turn on **Let AI agents manage accounts** in Settings, Accounts. You still sign in and confirm in Atrium. See [ai-agents.md](ai-agents.md).
+Yes, once you turn on **Let AI agents use Atrium** in Settings, Accounts. You choose whether agents may read chats and write in them, and you still sign in and confirm in Atrium. See [ai-agents.md](ai-agents.md).
 
 ## Is there a phone app?
 

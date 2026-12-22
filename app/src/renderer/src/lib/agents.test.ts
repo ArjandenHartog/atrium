@@ -3,6 +3,8 @@ import { agentSetup } from './agents'
 
 const windows = {
   enabled: true,
+  chats: 'off' as const,
+  cli: '',
   command: 'C:\\Users\\Ann Lee\\AppData\\Roaming\\Atrium\\core\\agent\\atriumd.exe',
   args: ['mcp'],
 }

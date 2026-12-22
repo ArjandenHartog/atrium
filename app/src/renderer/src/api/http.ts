@@ -4,6 +4,7 @@ import { openReconnectingStream } from './stream'
 import type {
   Account,
   AgentAccess,
+  AgentChats,
   AgentRequest,
   Chat,
   ChatFilter,
@@ -159,7 +160,8 @@ export function createHttpClient({ baseUrl, token, mediaToken }: CoreConnection)
     cancelBeeperImport: (id: string) => del(`/v1/import/beeper/${enc(id)}`),
 
     agentAccess: () => get<AgentAccess>('/v1/agent-access'),
-    setAgentAccess: (enabled: boolean) => put<AgentAccess>('/v1/agent-access', { enabled }),
+    setAgentAccess: (change: { enabled?: boolean; chats?: AgentChats }) =>
+      put<AgentAccess>('/v1/agent-access', change),
     agentRequests: () => get<AgentRequest[]>('/v1/agent-requests'),
     answerAgent: (
       id: string,

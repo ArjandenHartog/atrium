@@ -61,7 +61,7 @@ const INDEX: SettingEntry[] = [
   {
     id: 'agents',
     section: 'accounts',
-    title: 'Let AI agents manage accounts',
+    title: 'Let AI agents use Atrium',
     words: 'mcp claude code codex assistant connect automate',
   },
   ...appearanceEntries,

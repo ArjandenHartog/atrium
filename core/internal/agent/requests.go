@@ -14,6 +14,8 @@ const (
 	ActionAdd    = "add"
 	ActionRemove = "remove"
 	ActionMove   = "move" // several accounts at once, from another app
+	// ActionMessage is something that others get to see, such as a message. After a yes the core does it.
+	ActionMessage = "message"
 )
 
 // The states of a Request.
@@ -23,6 +25,7 @@ const (
 	StatusDone     = "done"
 	StatusDeclined = "declined"
 	StatusExpired  = "expired"
+	StatusFailed   = "failed" // the person said yes, but it did not work: see Error
 )
 
 const (
@@ -49,8 +52,43 @@ type Request struct {
 	// Source is the app to read the accounts from ("beeper"), Accounts the ones the agent names.
 	Source    string        `json:"source,omitempty"`
 	Accounts  []MoveAccount `json:"accounts,omitempty"`
+	Message   *Message      `json:"message,omitempty"`
 	Status    string        `json:"status"`
+	Error     string        `json:"error,omitempty"`
 	CreatedAt int64         `json:"created_at"`
+
+	// Cleanup runs once when the request is finished, whatever the answer was.
+	Cleanup func() `json:"-"`
+}
+
+// The kinds of a Message.
+const (
+	KindSend    = "send"
+	KindFile    = "file"
+	KindEdit    = "edit"
+	KindDelete  = "delete"
+	KindReact   = "react"
+	KindForward = "forward"
+	KindChat    = "chat" // start a chat with someone
+)
+
+// Message is one thing to do in a chat. What the person sees is what is done.
+type Message struct {
+	Kind      string `json:"kind"`
+	ChatID    string `json:"chat_id,omitempty"`
+	ChatTitle string `json:"chat_title,omitempty"`
+	Text      string `json:"text,omitempty"`
+	// MessageID is the message this is about: to reply to, change, react to or forward. Quote is its text.
+	MessageID string `json:"message_id,omitempty"`
+	Quote     string `json:"quote,omitempty"`
+	Emoji     string `json:"emoji,omitempty"`
+	Remove    bool   `json:"remove,omitempty"` // the reaction
+	// Path is the file to send; Stored is the copy that was made of it when the agent asked.
+	Path   string `json:"path,omitempty"`
+	Stored string `json:"-"`
+	// AccountID and PersonID are for starting a chat.
+	AccountID string `json:"account_id,omitempty"`
+	PersonID  string `json:"person_id,omitempty"`
 }
 
 // MoveAccount is one account to connect. Label says whose it is, for the person.
@@ -87,7 +125,7 @@ func (q *Requests) Add(r Request) (Request, error) {
 		if !e.open() {
 			continue
 		}
-		if e.Action == r.Action && e.Network == r.Network && (r.Action == ActionAdd || e.AccountID == r.AccountID) {
+		if r.Action != ActionMessage && e.Action == r.Action && e.Network == r.Network && (r.Action == ActionAdd || e.AccountID == r.AccountID) {
 			return e.Request, nil
 		}
 		open++
@@ -129,10 +167,44 @@ func (q *Requests) find(id string) *entry {
 	return nil
 }
 
+// Take accepts a message request. Only one caller gets it, so it is done once.
+func (q *Requests) Take(id string) (Request, error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if e := q.find(id); e != nil && e.Status != StatusWaiting {
+		return e.Request, ErrFinished
+	}
+	return q.set(id, StatusAccepted, "", "")
+}
+
+// Finish tells how a message request that was taken ended.
+func (q *Requests) Finish(id string, err error) (Request, error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if err != nil {
+		return q.set(id, StatusFailed, "", err.Error())
+	}
+	return q.set(id, StatusDone, "", "")
+}
+
+// Get finds a request.
+func (q *Requests) Get(id string) (Request, error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if e := q.find(id); e != nil {
+		return e.Request, nil
+	}
+	return Request{}, ErrNoRequest
+}
+
 // Set changes the status. accountID is the account that was added, if any.
 func (q *Requests) Set(id, status, accountID string) (Request, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	return q.set(id, status, accountID, "")
+}
+
+func (q *Requests) set(id, status, accountID, failure string) (Request, error) {
 	e := q.find(id)
 	if e == nil {
 		return Request{}, ErrNoRequest
@@ -140,7 +212,7 @@ func (q *Requests) Set(id, status, accountID string) (Request, error) {
 	if !e.open() {
 		return e.Request, ErrFinished
 	}
-	e.Status = status
+	e.Status, e.Error = status, failure
 	if accountID != "" {
 		e.AccountID = accountID
 	}
@@ -151,6 +223,9 @@ func (q *Requests) Set(id, status, accountID string) (Request, error) {
 	e.changed = make(chan struct{})
 	if !e.open() {
 		e.timer.Stop()
+		if e.Cleanup != nil {
+			e.Cleanup()
+		}
 		time.AfterFunc(keepFor, func() { q.forget(id) })
 	}
 	q.publish(e.Request)
@@ -158,8 +233,19 @@ func (q *Requests) Set(id, status, accountID string) (Request, error) {
 }
 
 // DeclineAll closes everything that is open, for when access is turned off.
-func (q *Requests) DeclineAll() {
+func (q *Requests) DeclineAll() { q.decline(func(Request) bool { return true }) }
+
+// DeclineMessages closes what agents still wanted to say.
+func (q *Requests) DeclineMessages() {
+	q.decline(func(r Request) bool { return r.Action == ActionMessage })
+}
+
+func (q *Requests) decline(which func(Request) bool) {
 	for _, r := range q.Open() {
+		// What is being sent right now cannot be stopped any more.
+		if !which(r) || r.Action == ActionMessage && r.Status == StatusAccepted {
+			continue
+		}
 		_, _ = q.Set(r.ID, StatusDeclined, "")
 	}
 }

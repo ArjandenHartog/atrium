@@ -435,16 +435,34 @@ export interface ImportedAccount {
 }
 
 /** The switch for AI agents, and the program an agent starts. */
+/** What agents may do with chats. "ask" means: write, after a yes for every message. */
+export type AgentChats = 'off' | 'read' | 'ask' | 'send'
+
 export interface AgentAccess {
   enabled: boolean
+  chats: AgentChats
   command: string
   args: string[]
+  /** The command line program. */
+  cli: string
+}
+
+/** Something an AI agent wants to do in a chat; the core does it after a yes. */
+export interface AgentMessage {
+  kind: 'send' | 'file' | 'edit' | 'delete' | 'react' | 'forward' | 'chat'
+  chat_title?: string
+  text?: string
+  /** The message it is about. */
+  quote?: string
+  emoji?: string
+  remove?: boolean
+  path?: string
 }
 
 /** Something an AI agent asks for and the person answers. */
 export interface AgentRequest {
   id: string
-  action: 'add' | 'remove' | 'move'
+  action: 'add' | 'remove' | 'move' | 'message'
   /** Empty for a move, which can have many networks. */
   network: NetworkID
   flow_id?: string
@@ -452,7 +470,9 @@ export interface AgentRequest {
   /** For a move: the app to read the accounts from, or the accounts the agent named. */
   source?: 'beeper'
   accounts?: { network: NetworkID; label?: string }[]
-  status: 'waiting' | 'accepted' | 'done' | 'declined' | 'expired'
+  message?: AgentMessage
+  status: 'waiting' | 'accepted' | 'done' | 'declined' | 'expired' | 'failed'
+  error?: string
   created_at: number
 }
 

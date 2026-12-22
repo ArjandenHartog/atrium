@@ -44,9 +44,9 @@ export function createAgentActions(set: Set, get: Get): AgentActions {
     },
 
     async answerAgent(request, status, accountId) {
-      get().agentRequestChanged(
-        await getClient().answerAgent(request.id, { status, account_id: accountId }),
-      )
+      const changed = await getClient().answerAgent(request.id, { status, account_id: accountId })
+      get().agentRequestChanged(changed)
+      return changed
     },
 
     /** The sign-in page closed. Without a new account that is a "no". */

@@ -104,10 +104,10 @@ How an agent uses this is in [ai-agents.md](ai-agents.md). The app uses these ro
 
 | Route | Body | Answer |
 | --- | --- | --- |
-| `GET /v1/agent-access` | | `{enabled, command, args}`. `command` with `args` is the MCP server an agent starts. |
-| `PUT /v1/agent-access` | `{enabled}` | The same. Off removes the key and declines all open requests. |
+| `GET /v1/agent-access` | | `{enabled, chats, command, args, cli}`. `chats` is what agents may do with chats: `off`, `read`, `ask` or `send`. `command` with `args` is the MCP server an agent starts, `cli` the command line program. |
+| `PUT /v1/agent-access` | `{enabled?, chats?}` | The same. Off removes the key and declines all open requests. |
 | `GET /v1/agent-requests` | | The open requests, oldest first: `{id, action: "add" \| "remove" \| "move", network, flow_id?, account_id?, source?, accounts?: [{network, label?}], status, created_at}`. |
-| `POST /v1/agent-requests/{id}` | `{status: "accepted" \| "done" \| "declined", account_id?}` | The request. The core only passes the answer on: the client does the sign-in or removal itself. `409 finished` when it was already finished. |
+| `POST /v1/agent-requests/{id}` | `{status: "accepted" \| "done" \| "declined", account_id?}` | The request. The core only passes the answer on: the client does the sign-in or removal itself. For `action: "message"` (with `message: {kind, chat_title, text?, quote?, emoji?, path?}`) the core does it after `accepted`, and answers `done` or `failed` with an `error`. `409 finished` when it was already finished. |
 
 The agent key opens only these, and `403` for everything else. The API token does not open them.
 
@@ -117,6 +117,14 @@ The agent key opens only these, and `403` for everything else. The API token doe
 | `PATCH /v1/agent/accounts/{id}` | `{custom_name}` | The account. |
 | `POST /v1/agent/accounts/{id}/reconnect` | | The account. |
 | `POST /v1/agent/requests` | `{action: "add", network, flow_id?}` `{action: "remove", account_id}` or `{action: "move", source?: "beeper", accounts?: [{network, label?}]}` (1 to 50 accounts, unless there is a source) | The request, `waiting`. The same question twice gives the open request. At most 10 open, each waits 15 minutes for a first answer. |
+| `GET /v1/agent/chats` | `?q=` or `?filter=&network=&limit=&cursor=` | Short chats. Needs `read`, like the next four. |
+| `GET /v1/agent/chats/{id}` | | One chat. |
+| `GET /v1/agent/chats/{id}/messages` | `?limit=&before=` | `{chat, messages, older_before?}`, oldest first. |
+| `GET /v1/agent/messages` | `?q=&from=&in=&chat_id=&has=&after=&before=&minutes=&incoming=&limit=` | Search, newest first. |
+| `GET /v1/agent/media/{id}` | | The file. |
+| `PATCH /v1/agent/chats/{id}` | `{read?, archived?, remind_at?}` | The chat. Needs `ask`, like the next three. Nobody is told that it was read. |
+| `GET /v1/agent/accounts/{id}/people`, `POST /v1/agent/accounts/{id}/people/find` | | As without `agent`. |
+| `POST /v1/agent/messages` | `{kind: "send" \| "file" \| "edit" \| "delete" \| "react" \| "forward" \| "chat", chat_id?, message_id?, text?, path?, emoji?, remove?, account_id?, person_id?}` | With `send`: `{status: "done", result}`, at most 15 a minute. With `ask`: a request, when it is finished or after 25 seconds. |
 | `GET /v1/agent/requests/{id}` | | The request, when it is finished or after 25 seconds. |
 
 ### Accounts from another app

@@ -15,10 +15,24 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sync"
 )
 
-const accessFile = "access.json"
+const (
+	accessFile = "access.json"
+	chatsFile  = "chats"
+)
+
+// What agents may do with the chats, from nothing to everything. Accounts are a separate matter.
+const (
+	ChatsOff  = "off"
+	ChatsRead = "read"
+	ChatsAsk  = "ask"  // read, and write after a yes in Atrium for every message
+	ChatsSend = "send" // read and write
+)
+
+var chatLevels = []string{ChatsOff, ChatsRead, ChatsAsk, ChatsSend}
 
 // Access is the switch for agents. It is on while its file exists. The key in the file is not the
 // API token: it opens the agent routes only, and it is new after every start and every switch.
@@ -29,6 +43,7 @@ type Access struct {
 	mu    sync.Mutex
 	url   string
 	token string
+	chats string
 }
 
 type accessData struct {
@@ -44,6 +59,10 @@ func (a *Access) Start(url string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.url = url
+	a.chats = ChatsOff
+	if raw, err := os.ReadFile(filepath.Join(a.dir, chatsFile)); err == nil && slices.Contains(chatLevels, string(raw)) {
+		a.chats = string(raw)
+	}
 	if _, err := os.Stat(filepath.Join(a.dir, accessFile)); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
@@ -70,6 +89,38 @@ func (a *Access) Set(on bool) error {
 	return nil
 }
 
+// SetChats says what agents may do with the chats. It is kept, also while access is off.
+func (a *Access) SetChats(level string) error {
+	if !slices.Contains(chatLevels, level) {
+		return errors.New("the level is off, read, ask or send")
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := os.MkdirAll(a.dir, 0o700); err != nil {
+		return err
+	}
+	if err := writeFile(filepath.Join(a.dir, chatsFile), []byte(level)); err != nil {
+		return err
+	}
+	a.chats = level
+	return nil
+}
+
+// Chats is what agents may do with the chats now.
+func (a *Access) Chats() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.chats == "" {
+		return ChatsOff
+	}
+	return a.chats
+}
+
+// ChatsAllow says whether agents may do what needs level.
+func (a *Access) ChatsAllow(level string) bool {
+	return slices.Index(chatLevels, a.Chats()) >= slices.Index(chatLevels, level)
+}
+
 func (a *Access) enable() error {
 	if a.url == "" {
 		return errors.New("the API is not listening yet")
@@ -83,6 +134,7 @@ func (a *Access) enable() error {
 			return err
 		}
 	}
+	a.installLauncher()
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
 		return err
@@ -119,6 +171,24 @@ func (a *Access) Command() string {
 		name += ".exe"
 	}
 	return filepath.Join(a.dir, name)
+}
+
+// Launcher is the command line program, to call by hand or to put on the PATH.
+func (a *Access) Launcher() string {
+	if runtime.GOOS == "windows" {
+		return filepath.Join(a.dir, "atrium.cmd")
+	}
+	return filepath.Join(a.dir, "atrium")
+}
+
+// installLauncher writes small scripts that start the copy as `atrium`. Without them the MCP
+// server works all the same, so a failure is not a problem.
+func (a *Access) installLauncher() {
+	name := filepath.Base(a.Command())
+	_ = os.WriteFile(filepath.Join(a.dir, "atrium"), []byte("#!/bin/sh\nexec \"$(dirname \"$0\")/"+name+"\" cli \"$@\"\n"), 0o700) // #nosec G306 -- a program of this user
+	if runtime.GOOS == "windows" {
+		_ = os.WriteFile(filepath.Join(a.dir, "atrium.cmd"), []byte("@\"%~dp0"+name+"\" cli %*\r\n"), 0o700) // #nosec G306 -- a program of this user
+	}
 }
 
 // installProgram copies the core next to the access file. Agents start the copy, because the

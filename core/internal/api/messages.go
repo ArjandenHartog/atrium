@@ -191,13 +191,18 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := model.Outgoing{Text: msg.Text, TxnID: in.ClientTxnID}
+	return s.forwardTo(r, msg, to, in.ClientTxnID)
+}
+
+func (s *Server) forwardTo(r *http.Request, msg *model.Message, to *model.Chat, txnID string) (any, error) {
+	out := model.Outgoing{Text: msg.Text, TxnID: txnID}
+	var err error
 	switch {
 	case msg.Deleted || msg.Poll != nil || msg.Kind == "system" || msg.Kind == "notice" || msg.Kind == model.KindViewOnce:
 		return nil, badRequest("This message cannot be forwarded")
 	case msg.Location != nil:
 		if to.Capabilities.Location {
-			return s.Backend.SendLocation(r.Context(), to, *msg.Location, model.Outgoing{TxnID: in.ClientTxnID})
+			return s.Backend.SendLocation(r.Context(), to, *msg.Location, model.Outgoing{TxnID: txnID})
 		}
 		out.Text = mapLink(msg.Location)
 	case len(msg.Attachments) > 0:

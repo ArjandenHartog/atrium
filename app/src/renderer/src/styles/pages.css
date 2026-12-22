@@ -967,6 +967,23 @@
   user-select: text;
 }
 
+/* What an agent wants to send, as it will be sent. */
+.agent-says {
+  margin: 0;
+  max-height: 260px;
+  overflow-y: auto;
+  padding: var(--space-3);
+  border-radius: 8px;
+  background: var(--field);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.agent-says + .agent-says {
+  margin-top: 8px;
+}
+
 .move-list {
   width: 100%;
   max-width: 420px;

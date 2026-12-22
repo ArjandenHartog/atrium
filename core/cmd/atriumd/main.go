@@ -47,12 +47,24 @@ type options struct {
 }
 
 func main() {
+	// The command line program can start the server for agents too: `atrium mcp`.
+	if len(os.Args) == 3 && os.Args[1] == "cli" && os.Args[2] == "mcp" {
+		os.Args = []string{os.Args[0], "mcp"}
+	}
 	if len(os.Args) > 1 && os.Args[1] == "mcp" {
 		if err := runMCP(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, "atriumd mcp:", err)
 			os.Exit(1)
 		}
 		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "cli" {
+		exe, err := os.Executable()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "atrium:", err)
+			os.Exit(1)
+		}
+		os.Exit(agent.RunCLI(context.Background(), filepath.Dir(exe), os.Args[2:], os.Stdout, os.Stderr))
 	}
 	var o options
 	flag.StringVar(&o.dataDir, "data-dir", "", "where to keep all data (default: the OS config directory)")
