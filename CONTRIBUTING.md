@@ -92,4 +92,6 @@ Contributions are licensed under AGPL-3.0-only, like the rest of the project.
 
 ## Releases
 
-Maintainers start **Actions, Release, Run workflow** and choose which number goes up (or push a tag such as `v0.2.0-beta.1`). The run needs a green CI on `main`. It builds a beta, installs and starts every installer on Windows, macOS and Linux, publishes the beta, checks the published files, and then does the same for the release itself. If anything fails, it stops and the last release stays the latest one. *Stop after the beta* gives people time to try it first.
+Releases make themselves. After every green CI on `main` that changed `app` or `core`, the Release workflow builds a beta, installs and starts every installer on Windows, macOS and Linux, publishes the beta and checks the published files. With the repository variable `AUTO_RELEASE` set to `true` it then does the same for the release itself, from the same commit; without it the run stops after the beta. If anything fails, it stops and the last release stays the latest one.
+
+Commit titles set the version: `feat:` raises the middle number, anything else the last one. Maintainers can also start **Actions, Release, Run workflow** and choose the number, or push a tag such as `v0.2.0-beta.1`.
