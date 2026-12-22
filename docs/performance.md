@@ -1,0 +1,135 @@
+# Performance
+
+Atrium has to stay instant on a heavy account: 5,000 chats, 500,000 messages, 10,000 contacts and
+10 networks. This page says how to measure that, what the budgets are and what was found.
+
+## Measuring
+
+```sh
+# once: a synthetic heavy account (about 35 s, 110 MB database, 50 MB media)
+cd core && go run ./cmd/atrium-seed -dir /path/to/heavy -size heavy
+
+# core: store benchmarks on that account (copied first, the original stays clean)
+ATRIUM_BENCH_DB=/path/to/heavy go test ./internal/store -run xxx -bench . -benchtime 20x
+ATRIUM_BENCH_DB=/path/to/heavy go test ./internal/store -run xxx -bench 'Burst|Backfill' -benchtime 1x
+
+# app: window, chat, typing, scrolling, memory, with budgets (exit code 1 when over)
+cd app && npm run build
+ATRIUM_CORE=/path/to/atriumd node scripts/perf.mjs /path/to/heavy
+```
+
+Without `ATRIUM_BENCH_DB` the benchmarks generate a small account. `perf.mjs` starts the app with
+Chromium's window-occlusion throttling switched off: Chromium hides a window that other windows
+cover and a hidden page gets no frames at all, which looks like a multi-second stall that no
+profile can explain. Frame gaps while the page is hidden are not Atrium's.
+
+## Budgets
+
+| Check | Budget |
+| --- | --- |
+| Core API ready | 300 ms |
+| Window with cached chats, cold | 1.2 s |
+| Open a chat to painted | 80 ms |
+| Keystroke to painted frame | 16 ms |
+| Search in the core | 50 ms (one letter: 150 ms) |
+| Scrolling | 55 fps or more |
+| Renderer JS heap | 200 MB |
+
+## What changed in the core
+
+- Indexes through the normal migrations: chat order, snoozed chats, contacts by name and the small
+  tables. The two big ones (`messages(ts)` and the client transaction id) are built in the
+  background after start, with `IF NOT EXISTS`, so an update never blocks startup; search falls
+  back to the old plan until the index exists.
+- Chat list: keyset paging (`k:<pinned>:<activity>:<id>` cursors, numeric offsets still work) over
+  the narrow `chats` rows first, joins only for the page.
+- Search: two phases. The first selects only row ids, either from the full-text hits (few hits)
+  or by walking the newest messages (many hits or filters only); the second loads wide rows for
+  the final page. Results are identical to the old query, apart from a fixed order for messages
+  with the same timestamp (`ts DESC, rowid DESC`).
+- Writes: a message and its chat update are one transaction, account heartbeats are throttled to
+  once a second, repeated chat updates are coalesced by the event hub (100 ms window, the latest
+  data wins) and known chats are remembered instead of looked up again.
+- Connections: one writer, four readers with their own page cache and memory-mapped reads;
+  reasons per pragma are in `store.go`.
+- Event hub: fixed ring without copying, a subscriber may lag 2,048 events (a 1,000-message
+  burst fits), replay and coalescing are tested.
+- Networks start in parallel.
+
+## Numbers
+
+Machine: AMD Ryzen 7 7435HS, 16 threads, Windows 11. Data: 5,000 chats, 500,000 messages,
+10,000 contacts, 10 networks. Benchmarks in the store, per call.
+
+| Operation | Before | After |
+| --- | --- | --- |
+| Chat list, first 200 | 89 ms | 3.0 ms |
+| Chat list, all pages | 2.43 s | 58 ms |
+| Unread tab | 21 ms | 3.3 ms |
+| Open a busy chat | 1.2 ms | 0.7 ms |
+| Page older messages | 1.4 ms | 0.6 ms |
+| Search, common word | 102 ms | 10 ms |
+| Search, two words | 111 ms | 33 ms |
+| Search, prefix `co` | 404 ms | 10 ms |
+| Search, one letter | 2.48 s | 88 ms |
+| Search `from:` filter only | 6.15 s | 7 ms |
+| Search `has:photo` | 5.56 s | 1.6 ms |
+| Search with dates | 55 ms | 7 ms |
+| Contact suggestions | 82 ms | 22 ms |
+| Insert one incoming message | 11.8 ms | 0.9 ms |
+| Burst of 1,000 incoming messages | 3.36 s | 0.98 s |
+| Backfill of 50,000 messages | 258 s | 49 s |
+| Store cold start | 153 ms | 18 ms |
+
+In the app (same data, `perf.mjs`): core ready about 210 ms, first chat list 0.5 s cold, opening a
+chat 28 ms, a keystroke 8 ms, thread scrolling 94 fps.
+
+## Round 2
+
+- **Inbox scrolling** on 5,000 chats with the fixed-height rows: 91 to 126 fps with and without
+  reduced motion (120 and 300 px per frame), worst frame 38 ms. The 1 ms transitions were the cause.
+- **Media**: `GET /v1/media/{id}?w=N` sends a cached thumbnail (64, 128, 256 or 512 px wide, JPEG
+  and PNG only, never larger than the original, photos with an EXIF rotation, sources over 24
+  megapixels and anything else fall back to the original). At most two are made at a time, the
+  cache holds 256 MB and removes the oldest. `ETag` and range requests work. The avatar, the files
+  panel and the contact panel ask for thumbnails through `client.mediaUrl(url, width)`.
+- **Backfill** is written in batches of up to the bridge's batch (one transaction, events for the
+  newest 200 messages and one per chat): 50,000 messages in 10.9 s, readers stay at about 1 ms.
+  A crash keeps either a whole batch or none of it.
+- **Stream**: the app applies events once per frame (a timer covers a hidden window) and merges
+  chat updates, so 500 messages in 10 s on an account with 2,000 chats loaded: worst frame 23 to
+  30 ms, no long task. The demo core can run the same flood: `ATRIUM_DEMO_BURST=500:10:6` (count,
+  seconds, delay) and, for a big account, `ATRIUM_DEMO_COPY=<seeded folder>`. Both exist only in
+  the demo core.
+- **Covered or minimized window** (Windows): Chromium's occlusion calculation left a restored window
+  hidden for more than 24 s (no frames, old picture). It is switched off in `src/main/index.ts`;
+  the same restore now shows frames within a second. The multi-second stalls after start-up had the
+  same cause: 20 cold starts with the product build, worst frame 403 ms. While hidden the
+  store keeps receiving and applying events and notifications are decided per event, not per frame.
+- **Query plans**: `plans_test.go` records the statements of twelve common reads and fails on a
+  full scan of a big table. It found one: loading the identities of a page of contacts.
+  `migrate_test.go` upgrades a database from every earlier version and opens it twice.
+- **Memory** (`perf.mjs`): app 424 MB, core 91 MB at rest; after opening 300 chats in a row 381
+  MB and 91 MB, JS heap 8 to 9 MB, 1,055 DOM nodes: no growth.
+- **Archive all read** is one request, `PATCH /v1/chats` (see api.md).
+
+## Known gaps
+
+- Searching one letter costs about 90 to 120 ms, because most messages match; `perf.mjs` saw
+  54 to 69 ms for the slowest of five ordinary queries against the 50 ms budget.
+- The renderer loads at most ten pages of 200 chats per tab (2,000), so on 5,000 chats the rest only
+  appears through search.
+- A thumbnail of an animated GIF or WebP is not made (the original is served).
+
+## Renderer, second round
+Each item has a measurement behind it.
+
+1. (Done by the coordinator: transitions at 0s under reduced motion.)
+2. `features/CommandPalette.tsx`: `known = new Set(all.flatMap(...))` is rebuilt on every
+   keystroke over all chats (a few ms at 5,000); memoise it next to `index`.
+3. `features/Inbox.tsx`: `counts` runs four full filter passes whenever `all` changes (every
+   incoming message); one loop would do. `focusKey` builds a key array to call `includes`.
+4. Done: failed avatar URLs are remembered (`components/Avatar.tsx`).
+5. Done in this pass: `hooks/useConversations.ts` shares one `buildConversations` result among
+   the Rail, Inbox, palette and conversation hooks instead of one per hook.
+6. For area B: `features/thread-parts/Attachments.tsx` (photo bubbles and link-preview images, lines near 200) and `MessageRow` still load full-size photos in the timeline; pass the displayed width, `getClient().mediaUrl(a.url, width)`, and keep the full URL for the viewer and downloads. Only the viewer needs the original.

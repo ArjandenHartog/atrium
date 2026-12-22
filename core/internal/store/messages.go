@@ -1,0 +1,503 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"math"
+	"strings"
+	"unicode"
+
+	"github.com/IAMichan/atrium/core/internal/model"
+)
+
+const msgSelect = `
+SELECT m.id, m.chat_id, c.account_id, c.network, m.sender_id,
+	COALESCE(NULLIF(i.name, ''), m.sender_name), COALESCE(i.avatar, ''), m.is_me,
+	m.ts, m.kind, m.text, m.html, m.attachments, m.reply_to_id,
+	COALESCE(r.sender_name, ''), COALESCE(r.text, ''), COALESCE(r.is_me, 0),
+	m.edited_at, m.deleted, m.status, m.error, m.client_txn_id,
+	COALESCE(NULLIF(c.custom_title, ''), NULLIF(c.title, ''), o.name, ''),
+	m.extra, m.thread_root, m.bookmarked_at,
+	(SELECT COUNT(*) FROM messages t WHERE t.thread_root <> '' AND t.thread_root = m.id AND t.deleted = 0)
+FROM messages m
+JOIN chats c ON c.id = m.chat_id
+LEFT JOIN identities i ON i.network = c.network AND i.remote_id = m.sender_id
+LEFT JOIN identities o ON c.kind = 'dm' AND o.network = c.network AND o.remote_id = c.other_remote_id
+LEFT JOIN messages r ON r.id = m.reply_to_id`
+
+func scanMessage(sc interface{ Scan(...any) error }) (*model.Message, error) {
+	var m model.Message
+	var avatar, att, replyID, replySender, replyText, chatTitle, extra string
+	var isMe, replyMe, deleted int
+	err := sc.Scan(&m.ID, &m.ChatID, &m.AccountID, &m.Network, &m.Sender.ID,
+		&m.Sender.Name, &avatar, &isMe,
+		&m.Timestamp, &m.Kind, &m.Text, &m.HTML, &att, &replyID,
+		&replySender, &replyText, &replyMe,
+		&m.EditedAt, &deleted, &m.Status, &m.Error, &m.ClientTxnID, &chatTitle,
+		&extra, &m.ThreadRoot, &m.BookmarkedAt, &m.ThreadCount)
+	if err != nil {
+		return nil, err
+	}
+	m.Sender.IsMe = isMe == 1
+	if m.Sender.IsMe {
+		m.Sender.Name = "You"
+	}
+	m.Sender.AvatarURL = model.MediaURL(avatar)
+	m.Deleted = deleted == 1
+	m.ChatTitle = chatTitle
+	m.Attachments = []model.Attachment{}
+	if att != "" && att != "[]" {
+		_ = json.Unmarshal([]byte(att), &m.Attachments)
+		for i := range m.Attachments {
+			m.Attachments[i].URL = model.MediaURL(m.Attachments[i].ID)
+		}
+	}
+	if replyID != "" {
+		if replyMe == 1 {
+			replySender = "You"
+		}
+		m.ReplyTo = &model.ReplyRef{ID: replyID, SenderName: replySender, Text: truncate(replyText, 200)}
+	}
+	if extra != "" && !m.Deleted {
+		var x messageExtra
+		if json.Unmarshal([]byte(extra), &x) == nil {
+			m.Poll, m.Location, m.Previews = x.Poll, x.Location, x.Previews
+			m.Forwarded, m.Contacts = x.Forwarded, x.Contacts
+		}
+	}
+	if m.Deleted {
+		m.Text, m.HTML, m.Attachments = "", "", []model.Attachment{}
+	}
+	m.Reactions = []model.Reaction{}
+	return &m, nil
+}
+
+// messageExtra holds the parts few messages have, as one JSON column.
+type messageExtra struct {
+	Poll      *model.Poll         `json:"poll,omitempty"`
+	Location  *model.Location     `json:"location,omitempty"`
+	Previews  []model.LinkPreview `json:"previews,omitempty"`
+	Forwarded *model.Forwarded    `json:"forwarded,omitempty"`
+	Contacts  []model.ContactCard `json:"contacts,omitempty"`
+}
+
+func truncate(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "…"
+}
+
+func (s *Store) loadReactions(ctx context.Context, db *sql.DB, msgs []*model.Message) error {
+	if len(msgs) == 0 {
+		return nil
+	}
+	ids := make([]string, len(msgs))
+	byID := make(map[string]*model.Message, len(msgs))
+	for i, m := range msgs {
+		ids[i] = m.ID
+		byID[m.ID] = m
+	}
+	rows, err := db.QueryContext(ctx, `SELECT message_id, key, sender_name, is_me FROM reactions WHERE message_id IN (`+
+		placeholders(len(ids))+`) ORDER BY ts`, anySlice(ids)...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var mid, key, name string
+		var me int
+		if err = rows.Scan(&mid, &key, &name, &me); err != nil {
+			return err
+		}
+		m := byID[mid]
+		if me == 1 {
+			name = "You"
+		}
+		found := false
+		for i := range m.Reactions {
+			if m.Reactions[i].Key == key {
+				m.Reactions[i].Count++
+				m.Reactions[i].Me = m.Reactions[i].Me || me == 1
+				m.Reactions[i].Senders = append(m.Reactions[i].Senders, name)
+				found = true
+				break
+			}
+		}
+		if !found {
+			m.Reactions = append(m.Reactions, model.Reaction{Key: key, Count: 1, Me: me == 1, Senders: []string{name}})
+		}
+	}
+	return rows.Err()
+}
+
+func (s *Store) getMessage(ctx context.Context, db *sql.DB, id string) (*model.Message, error) {
+	m, err := scanMessage(db.QueryRowContext(ctx, msgSelect+` WHERE m.id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return m, s.loadDetails(ctx, db, []*model.Message{m})
+}
+
+func (s *Store) GetMessage(ctx context.Context, id string) (*model.Message, error) {
+	return s.getMessage(ctx, s.r, id)
+}
+
+func (s *Store) emitMessage(ctx context.Context, id string) (*model.Message, error) {
+	m, err := s.getMessage(ctx, s.w, id)
+	if err != nil {
+		return nil, err
+	}
+	s.emit("message.upserted", m)
+	return m, nil
+}
+
+// ListMessages returns about limit messages older than before (0 = newest)
+// from one or more chats, oldest first. Several networks only have second
+// precision, so a page is always extended with every message that shares the
+// timestamp of its oldest one: paging on "before" can then never skip any.
+func (s *Store) ListMessages(ctx context.Context, chatIDs []string, before int64, limit int) ([]*model.Message, bool, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	if len(chatIDs) == 0 {
+		return []*model.Message{}, false, nil
+	}
+	if before <= 0 {
+		before = math.MaxInt64
+	}
+	in := `m.chat_id IN (` + placeholders(len(chatIDs)) + `)`
+	cutoff := int64(math.MinInt64)
+	err := s.r.QueryRowContext(ctx, `SELECT m.ts FROM messages m WHERE `+in+` AND m.ts < ? ORDER BY m.ts DESC LIMIT 1 OFFSET ?`,
+		append(anySlice(chatIDs), before, limit-1)...).Scan(&cutoff)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, false, err
+	}
+	out, err := s.queryMessages(ctx, msgSelect+` WHERE `+in+` AND m.ts < ? AND m.ts >= ? ORDER BY m.ts, m.rowid`,
+		append(anySlice(chatIDs), before, cutoff)...)
+	if err != nil {
+		return nil, false, err
+	}
+	hasMore := false
+	if cutoff != math.MinInt64 {
+		err = s.r.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM messages m WHERE `+in+` AND m.ts < ?)`,
+			append(anySlice(chatIDs), cutoff)...).Scan(&hasMore)
+	}
+	return out, hasMore, err
+}
+
+func (s *Store) queryMessages(ctx context.Context, q string, args ...any) ([]*model.Message, error) {
+	rows, err := s.r.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []*model.Message{}
+	for rows.Next() {
+		m, err := scanMessage(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, s.loadDetails(ctx, s.r, out)
+}
+
+// NewMessage is a message to insert.
+type NewMessage struct {
+	ID          string
+	ChatID      string
+	SenderID    string
+	SenderName  string
+	IsMe        bool
+	Timestamp   int64
+	Kind        string
+	Text        string
+	HTML        string
+	Attachments []model.Attachment
+	ReplyToID   string
+	Status      string
+	ClientTxnID string
+	// CountUnread increments the chat's unread counter (incoming, live).
+	CountUnread bool
+	Mention     bool
+	ThreadRoot  string
+	Poll        *model.Poll
+	Location    *model.Location
+	Previews    []model.LinkPreview
+	Forwarded   *model.Forwarded
+	Contacts    []model.ContactCard
+}
+
+// SetContacts turns the message into a shared contact: the cards replace the
+// file and the text becomes a short line for search and chat previews.
+func (n *NewMessage) SetContacts(cards []model.ContactCard) {
+	n.Kind, n.Contacts, n.Attachments, n.HTML = "contact", cards, nil, ""
+	names := make([]string, 0, len(cards))
+	for _, c := range cards {
+		names = append(names, c.Name)
+	}
+	n.Text = "Contact: " + strings.Join(names, ", ")
+}
+
+// extraJSON is the content of the extra column: the parts few messages have.
+func (n NewMessage) extraJSON() string {
+	if n.Poll == nil && n.Location == nil && len(n.Previews) == 0 && n.Forwarded == nil && len(n.Contacts) == 0 {
+		return ""
+	}
+	raw, _ := json.Marshal(messageExtra{n.Poll, n.Location, n.Previews, n.Forwarded, n.Contacts})
+	return string(raw)
+}
+
+// InsertMessage stores a message (idempotent on ID), bumps the chat and
+// emits message.upserted and chat.updated.
+func (s *Store) InsertMessage(ctx context.Context, n NewMessage) (*model.Message, error) {
+	if n.Kind == "" {
+		n.Kind = "text"
+	}
+	if n.Status == "" {
+		n.Status = model.StatusSent
+	}
+	if n.Timestamp == 0 {
+		n.Timestamp = now()
+	}
+	att, _ := json.Marshal(stripURLs(n.Attachments))
+	extra := n.extraJSON()
+	// The message and the bump of its chat are one transaction: one commit
+	// instead of two, and never a message without its chat's new activity.
+	tx, err := s.w.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, `
+		INSERT INTO messages (id, chat_id, sender_id, sender_name, is_me, ts, kind, text, html, attachments,
+			reply_to_id, status, client_txn_id, thread_root, extra)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (id) DO NOTHING`,
+		n.ID, n.ChatID, n.SenderID, n.SenderName, b2i(n.IsMe), n.Timestamp, n.Kind, n.Text, n.HTML, string(att),
+		n.ReplyToID, n.Status, n.ClientTxnID, n.ThreadRoot, extra)
+	if err != nil {
+		return nil, err
+	}
+	if rows, _ := res.RowsAffected(); rows == 0 {
+		_ = tx.Rollback()
+		return s.getMessage(ctx, s.w, n.ID)
+	}
+	unread, args := "", []any{n.Timestamp}
+	if n.CountUnread && !n.IsMe && n.Kind != "system" {
+		unread = ", unread_count = unread_count + 1"
+		if n.Mention {
+			unread += ", mentions = mentions + 1"
+		}
+		// A new message brings an archived chat back, unless it was muted.
+		unread += ", archived = CASE WHEN muted_until = -1 OR muted_until > ? THEN archived ELSE 0 END"
+		args = append(args, now())
+	}
+	if n.IsMe {
+		unread = ", unread_count = 0, mentions = 0"
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE chats SET last_activity_at = MAX(last_activity_at, ?)`+unread+` WHERE id = ?`,
+		append(args, n.ChatID)...)
+	if err != nil {
+		return nil, err
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+	if n.CountUnread && !n.IsMe && n.Kind != "system" {
+		if err = errors.Join(s.cancelOnReply(ctx, n.ChatID), s.cancelRemindersOnReply(ctx, n.ChatID)); err != nil {
+			return nil, err
+		}
+	}
+	m, err := s.emitMessage(ctx, n.ID)
+	if err != nil {
+		return nil, err
+	}
+	if n.ThreadRoot != "" {
+		_, _ = s.emitMessage(ctx, n.ThreadRoot) // its reply count changed
+	}
+	_, _ = s.emitChat(ctx, n.ChatID)
+	return m, nil
+}
+
+func stripURLs(in []model.Attachment) []model.Attachment {
+	out := make([]model.Attachment, len(in))
+	for i, a := range in {
+		a.URL = ""
+		out[i] = a
+	}
+	return out
+}
+
+// EditMessage replaces the text of a message.
+func (s *Store) EditMessage(ctx context.Context, id, text, html string, ts int64) (*model.Message, error) {
+	if ts == 0 {
+		ts = now()
+	}
+	// Keep the old text, unless this is the echo of an edit made here.
+	if _, err := s.w.ExecContext(ctx, `
+		INSERT INTO message_edits (message_id, text, replaced_at)
+		SELECT id, text, ? FROM messages WHERE id = ? AND text <> ? AND text <> '' AND deleted = 0`, ts, id, text); err != nil {
+		return nil, err
+	}
+	res, err := s.w.ExecContext(ctx, `UPDATE messages SET text = ?, html = ?, edited_at = ? WHERE id = ?`, text, html, ts, id)
+	if err != nil {
+		return nil, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, ErrNotFound
+	}
+	m, err := s.emitMessage(ctx, id)
+	if err == nil {
+		_, _ = s.emitChat(ctx, m.ChatID)
+	}
+	return m, err
+}
+
+// MarkMessageDeleted tombstones a message (the row stays so replies keep
+// their context and the timeline shows "Message deleted").
+func (s *Store) MarkMessageDeleted(ctx context.Context, id string) (*model.Message, error) {
+	res, err := s.w.ExecContext(ctx, `UPDATE messages SET deleted = 1, text = '', html = '', attachments = '[]', extra = '', bookmarked_at = 0 WHERE id = ?`, id)
+	if err != nil {
+		return nil, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, ErrNotFound
+	}
+	for _, table := range []string{"reactions", "message_edits", "poll_votes"} {
+		if _, err = s.w.ExecContext(ctx, `DELETE FROM `+table+` WHERE message_id = ?`, id); err != nil {
+			return nil, err
+		}
+	}
+	m, err := s.emitMessage(ctx, id)
+	if err == nil {
+		_, _ = s.emitChat(ctx, m.ChatID)
+	}
+	return m, err
+}
+
+// SetMessageStatus updates the delivery state of an outgoing message.
+func (s *Store) SetMessageStatus(ctx context.Context, id, status, errMsg string) (*model.Message, error) {
+	res, err := s.w.ExecContext(ctx, `UPDATE messages SET status = ?, error = ? WHERE id = ? AND status <> 'read'`, status, errMsg, id)
+	if err != nil {
+		return nil, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, nil
+	}
+	return s.emitMessage(ctx, id)
+}
+
+// MarkOutgoingRead marks the user's messages up to ts as read by the other side.
+func (s *Store) MarkOutgoingRead(ctx context.Context, chatID string, ts int64) error {
+	rows, err := s.w.QueryContext(ctx, `SELECT id FROM messages WHERE chat_id = ? AND is_me = 1 AND ts <= ? AND status IN ('sent','delivered') ORDER BY ts DESC LIMIT 50`, chatID, ts)
+	if err != nil {
+		return err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if rows.Scan(&id) == nil {
+			ids = append(ids, id)
+		}
+	}
+	_ = rows.Close()
+	for _, id := range ids {
+		if _, err = s.w.ExecContext(ctx, `UPDATE messages SET status = 'read' WHERE id = ?`, id); err != nil {
+			return err
+		}
+		_, _ = s.emitMessage(ctx, id)
+	}
+	return nil
+}
+
+// AddReaction stores one reaction event.
+func (s *Store) AddReaction(ctx context.Context, eventID, messageID, senderID, senderName string, isMe bool, key string, ts int64) (*model.Message, error) {
+	if ts == 0 {
+		ts = now()
+	}
+	res, err := s.w.ExecContext(ctx, `
+		INSERT INTO reactions (event_id, message_id, sender_id, sender_name, is_me, key, ts)
+		SELECT ?1, id, ?3, ?4, ?5, ?6, ?7 FROM messages WHERE id = ?2
+		ON CONFLICT (event_id) DO UPDATE SET key = excluded.key`,
+		eventID, messageID, senderID, senderName, b2i(isMe), key, ts)
+	if err != nil {
+		return nil, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, ErrNotFound
+	}
+	return s.emitMessage(ctx, messageID)
+}
+
+// RemoveReaction deletes a reaction by its event ID and reports whether it
+// was one.
+func (s *Store) RemoveReaction(ctx context.Context, eventID string) (bool, error) {
+	var mid string
+	err := s.w.QueryRowContext(ctx, `DELETE FROM reactions WHERE event_id = ? RETURNING message_id`, eventID).Scan(&mid)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	_, err = s.emitMessage(ctx, mid)
+	return true, err
+}
+
+// FindOwnReaction returns the event ID of the user's reaction with key.
+func (s *Store) FindOwnReaction(ctx context.Context, messageID, key string) (string, error) {
+	var id string
+	err := s.r.QueryRowContext(ctx, `SELECT event_id FROM reactions WHERE message_id = ? AND key = ? AND is_me = 1`, messageID, key).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return id, err
+}
+
+// FindByTxnID finds an outgoing message by its client transaction ID.
+func (s *Store) FindByTxnID(ctx context.Context, chatID, txnID string) (*model.Message, error) {
+	var id string
+	// "<> ''" is what lets SQLite use the partial index messages_txn.
+	err := s.r.QueryRowContext(ctx, `SELECT id FROM messages WHERE chat_id = ? AND client_txn_id = ? AND client_txn_id <> ''`, chatID, txnID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.GetMessage(ctx, id)
+}
+
+// ftsQuery turns user input into a safe FTS5 prefix query.
+func ftsQuery(q string) string {
+	var terms []string
+	for _, f := range strings.FieldsFunc(q, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+		terms = append(terms, `"`+f+`"*`)
+	}
+	return strings.Join(terms, " ")
+}
+
+// SearchChats matches chat titles and contact names.
+func (s *Store) SearchChats(ctx context.Context, q string, limit int) ([]*model.Chat, error) {
+	q = strings.TrimSpace(q)
+	if q == "" {
+		return []*model.Chat{}, nil
+	}
+	like := "%" + escapeLike(q) + "%"
+	return s.queryChats(ctx, s.r, chatCols+` FROM (
+		SELECT c.* FROM chats c
+		LEFT JOIN identities i ON i.network = c.network AND i.remote_id = c.other_remote_id AND c.kind = 'dm'
+		WHERE c.hidden = 0 AND (c.title LIKE ? ESCAPE '\' OR c.custom_title LIKE ? ESCAPE '\' OR i.name LIKE ? ESCAPE '\')
+		ORDER BY c.last_activity_at DESC LIMIT ?) c `+chatJoins+` ORDER BY c.last_activity_at DESC`, like, like, like, limit)
+}

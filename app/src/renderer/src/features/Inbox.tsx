@@ -1,0 +1,650 @@
+import {
+  Archive,
+  ArrowDownToLine,
+  ArrowLeft,
+  BarChart3,
+  BellOff,
+  Camera,
+  ChevronRight,
+  Clock,
+  Check,
+  File as FileIcon,
+  ListFilter,
+  MapPin,
+  Mic,
+  MoreHorizontal,
+  Pin,
+  PenLine,
+  Reply,
+  Search,
+  Smile,
+  UserPlus,
+  Users,
+  Video,
+  type LucideIcon,
+} from 'lucide-react'
+import { displayName } from '@/lib/files'
+import {
+  memo,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+} from 'react'
+import { VList, type VListHandle } from 'virtua'
+import type { Label } from '@/api/types'
+import { Avatar } from '@/components/Avatar'
+import { NetworkBadge } from '@/components/NetworkBadge'
+import { Popover } from '@/components/Popover'
+import { useAllConversations, useVisibleConversations } from '@/hooks/useConversations'
+import { useNow } from '@/hooks/useNow'
+import { useOnline } from '@/hooks/useOnline'
+import { connectedCount, healthLines } from '@/lib/health'
+import { formatShortcut } from '@/lib/keys'
+import { labelsOf } from '@/lib/labels'
+import type { Conversation, InboxTab } from '@/lib/merge'
+import { networkInfo } from '@/lib/networks'
+import { formatRelative, formatWake } from '@/lib/time'
+import { useStore } from '@/store'
+import { LabelIcon } from './labelIcon'
+import { ChatMenu, ContextMenu } from './RowMenu'
+
+const TABS: { id: InboxTab; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'unread', label: 'Unread' },
+  { id: 'later', label: 'Later' },
+  { id: 'people', label: 'People' },
+]
+
+const MORE: { id: InboxTab; label: string; icon: LucideIcon }[] = [
+  { id: 'groups', label: 'Groups', icon: Users },
+  { id: 'drafts', label: 'Drafts', icon: PenLine },
+  { id: 'unanswered', label: 'Unanswered', icon: Reply },
+  { id: 'low', label: 'Low priority', icon: ArrowDownToLine },
+  { id: 'requests', label: 'Requests', icon: UserPlus },
+  { id: 'archived', label: 'Archived', icon: Archive },
+]
+
+const TITLES: Record<InboxTab, string> = {
+  all: 'Inbox',
+  unread: 'Unread',
+  later: 'Later',
+  people: 'People',
+  groups: 'Groups',
+  drafts: 'Drafts',
+  unanswered: 'Unanswered',
+  low: 'Low priority',
+  requests: 'Message requests',
+  archived: 'Archived',
+}
+
+const EMPTY: Record<InboxTab, { title: string; text: string }> = {
+  all: { title: 'All clear', text: 'New messages show up here.' },
+  unread: { title: 'Nothing unread', text: 'You are up to date.' },
+  later: {
+    title: 'Nothing for later',
+    text: 'Press H on a chat to bring it back at a better time.',
+  },
+  people: { title: 'No people yet', text: 'Direct chats show up here, one row per person.' },
+  groups: { title: 'No groups yet', text: 'Group chats show up here.' },
+  drafts: { title: 'No drafts', text: 'Messages you started but did not send show up here.' },
+  unanswered: {
+    title: 'Everyone has an answer',
+    text: 'Chats waiting for your reply show up here.',
+  },
+  low: { title: 'Nothing here', text: 'Low priority chats stay out of your inbox and wait here.' },
+  requests: { title: 'No requests', text: 'Messages from people you do not know show up here.' },
+  archived: { title: 'No archived chats', text: 'Press E on a chat to archive it.' },
+}
+
+type Item =
+  | { type: 'quiet'; id: 'requests' | 'low'; count: number }
+  | { type: 'chat'; id: string; conversation: Conversation }
+
+interface MenuState {
+  conversation: Conversation
+  x: number
+  y: number
+}
+
+export function Inbox() {
+  const tab = useStore((s) => s.tab)
+  const cursorKey = useStore((s) => s.cursorKey)
+  const activeKey = useStore((s) => s.activeKey)
+  const loaded = useStore((s) => s.loaded)
+  const loadError = useStore((s) => s.loadError)
+  const networkFilter = useStore((s) => s.networkFilter)
+  const labelFilter = useStore((s) => s.labelFilter)
+  const label = useStore((s) => (s.labelFilter ? s.labels[s.labelFilter] : undefined))
+  const networks = useStore((s) => s.networks)
+  const drafts = useStore((s) => s.drafts)
+  const noAccounts = useStore((s) => Object.keys(s.accounts).length === 0)
+  const { setTab, setPaletteOpen, loadAll, setNetworkFilter, setLabelFilter } = useStore.getState()
+  const all = useAllConversations()
+  const visible = useVisibleConversations(all)
+  const list = useRef<VListHandle>(null)
+  const [menu, setMenu] = useState<MenuState | null>(null)
+
+  const unread = useMemo(
+    () =>
+      all.filter((c) => c.unread > 0 && !c.archived && !c.muted && c.snoozedUntil === null).length,
+    [all],
+  )
+
+  const counts = useMemo(() => {
+    const inNetwork = (c: Conversation): boolean =>
+      !networkFilter || c.networks.includes(networkFilter)
+    return {
+      requests: all.filter((c) => c.request && !c.archived && inNetwork(c)).length,
+      low: all.filter((c) => c.lowPriority && !c.request && !c.archived && inNetwork(c)).length,
+      lowUnread: all.filter(
+        (c) =>
+          c.lowPriority &&
+          c.unread > 0 &&
+          !c.request &&
+          !c.archived &&
+          c.snoozedUntil === null &&
+          inNetwork(c),
+      ).length,
+      drafts: all.filter((c) => drafts[c.key] && inNetwork(c)).length,
+    }
+  }, [all, drafts, networkFilter])
+
+  const items = useMemo<Item[]>(() => {
+    const out: Item[] = []
+    if (tab === 'all' && !labelFilter) {
+      if (counts.requests > 0) out.push({ type: 'quiet', id: 'requests', count: counts.requests })
+      if (counts.lowUnread > 0) out.push({ type: 'quiet', id: 'low', count: counts.lowUnread })
+    }
+    for (const c of visible) out.push({ type: 'chat', id: c.key, conversation: c })
+    return out
+  }, [visible, tab, labelFilter, counts])
+
+  const focusKey = useMemo(() => {
+    const keys = visible.map((c) => c.key)
+    if (cursorKey && keys.includes(cursorKey)) return cursorKey
+    if (activeKey && keys.includes(activeKey)) return activeKey
+    return keys[0] ?? null
+  }, [visible, cursorKey, activeKey])
+
+  const cursorIndex = items.findIndex((i) => i.type === 'chat' && i.id === cursorKey)
+  useEffect(() => {
+    if (cursorIndex < 0) return
+    list.current?.scrollToIndex(cursorIndex, { align: 'nearest' })
+    // Keyboard users keep their focus on the row the cursor moved to.
+    const frame = requestAnimationFrame(() => {
+      const root = document.querySelector('.inbox-list')
+      if (!root?.contains(document.activeElement)) return
+      root.querySelector<HTMLElement>(`[data-key="${CSS.escape(cursorKey ?? '')}"]`)?.focus({
+        preventScroll: true,
+      })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [cursorIndex, cursorKey])
+
+  const onListKey = (event: KeyboardEvent): void => {
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+    if (!(event.target instanceof HTMLElement) || !event.target.closest('.row-wrap')) return
+    event.preventDefault()
+    useStore.getState().moveCursor(event.key === 'ArrowDown' ? 1 : -1)
+  }
+
+  const extra = MORE.some((m) => m.id === tab)
+  const network = networkFilter ? networkInfo(networks, networkFilter) : null
+  const filtered = extra || !!networkFilter || !!labelFilter
+  const title = extra
+    ? TITLES[tab]
+    : (label?.name ?? network?.name ?? (tab === 'archived' ? 'Archived' : 'Inbox'))
+  const backToAll = (): void => {
+    setTab('all')
+    setNetworkFilter(null)
+    setLabelFilter(null)
+  }
+
+  let empty = EMPTY[tab]
+  if (label) {
+    empty = {
+      title: `No chats with ${label.name}`,
+      text: 'Add the label to a chat from its menu and it shows up here.',
+    }
+  } else if (network && tab === 'all') {
+    empty = { title: `No ${network.name} chats`, text: 'Chats from this network show up here.' }
+  }
+  if (noAccounts) {
+    empty = { title: 'No chats yet', text: 'Connect an account and your chats show up here.' }
+  }
+
+  return (
+    <section className="inbox" aria-label="Inbox">
+      <div className="inbox-head">
+        <div className="inbox-title">
+          {filtered && (
+            <button
+              className="icon-btn small back"
+              aria-label="Back to all chats"
+              title="Back to all chats"
+              onClick={backToAll}
+            >
+              <ArrowLeft size={16} />
+            </button>
+          )}
+          {label && <LabelIcon label={label} size={18} />}
+          {!label && network && <NetworkBadge id={network.id} size={20} />}
+          <h1 className="truncate">{title}</h1>
+          <span className="inbox-count">{unread > 0 ? `${unread} unread` : ''}</span>
+        </div>
+        <button className="inbox-search" onClick={() => setPaletteOpen(true)}>
+          <Search size={15} aria-hidden="true" />
+          <span>Search or run…</span>
+          <span className="kbd">{formatShortcut(['mod', 'K'])}</span>
+        </button>
+        <div className="tabs" role="group" aria-label="Show">
+          {TABS.map((t) => (
+            <button key={t.id} aria-pressed={tab === t.id} onClick={() => setTab(t.id)}>
+              {t.label}
+            </button>
+          ))}
+          <FilterMenu counts={counts} />
+        </div>
+      </div>
+      {!loaded && !loadError && <Skeleton />}
+      {!loaded && loadError && (
+        <div className="empty">
+          <h2>Could not load your chats</h2>
+          <p>{loadError}</p>
+          <button className="btn" onClick={() => void loadAll()}>
+            Try again
+          </button>
+        </div>
+      )}
+      {loaded && items.length === 0 && (
+        <div className="empty">
+          <h2>{empty.title}</h2>
+          <p>{empty.text}</p>
+          {filtered && (
+            <button className="btn" onClick={backToAll}>
+              Show all chats
+            </button>
+          )}
+        </div>
+      )}
+      {loaded && items.length > 0 && (
+        <VList
+          ref={list}
+          className="inbox-list scroll"
+          data={items}
+          itemSize={62}
+          onKeyDown={onListKey}
+        >
+          {(item) =>
+            item.type === 'quiet' ? (
+              <QuietRow key={item.id} id={item.id} count={item.count} />
+            ) : (
+              <Row
+                key={item.id}
+                conversation={item.conversation}
+                tabbable={item.id === focusKey}
+                onMenu={(conversation, x, y) => setMenu({ conversation, x, y })}
+              />
+            )
+          }
+        </VList>
+      )}
+      <Health />
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          label={`Actions for ${menu.conversation.title}`}
+          onClose={() => setMenu(null)}
+        >
+          <ChatMenu conversation={menu.conversation} close={() => setMenu(null)} />
+        </ContextMenu>
+      )}
+    </section>
+  )
+}
+
+function FilterMenu({ counts }: { counts: { requests: number; low: number; drafts: number } }) {
+  const tab = useStore((s) => s.tab)
+  const { setTab, archiveRead } = useStore.getState()
+  const active = MORE.find((m) => m.id === tab)
+  const hints: Partial<Record<InboxTab, number>> = {
+    requests: counts.requests,
+    low: counts.low,
+    drafts: counts.drafts,
+  }
+  const canTidy = ['all', 'unread', 'people', 'groups', 'unanswered', 'low'].includes(tab)
+  return (
+    <Popover
+      label="More filters"
+      align="end"
+      trigger={(p) => (
+        <button
+          className="tab-more"
+          aria-pressed={!!active}
+          aria-label={active ? `Filter: ${active.label}` : 'More filters'}
+          title="More filters"
+          {...p}
+        >
+          {active ? (
+            <>
+              <active.icon size={14} aria-hidden="true" /> {active.label}
+            </>
+          ) : (
+            <ListFilter size={15} aria-hidden="true" />
+          )}
+        </button>
+      )}
+    >
+      {(close) => (
+        <>
+          {MORE.map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              className="menu-item"
+              role="menuitemradio"
+              aria-checked={tab === id}
+              onClick={() => {
+                close()
+                setTab(tab === id ? 'all' : id)
+              }}
+            >
+              <Icon size={15} aria-hidden="true" />
+              <span>{label}</span>
+              {tab === id ? (
+                <Check size={14} className="menu-check" aria-hidden="true" />
+              ) : (
+                !!hints[id] && <span className="hint">{hints[id]}</span>
+              )}
+            </button>
+          ))}
+          <div className="menu-sep" role="separator" />
+          <button
+            className="menu-item"
+            disabled={!canTidy}
+            onClick={() => {
+              close()
+              archiveRead()
+            }}
+          >
+            <Archive size={15} aria-hidden="true" />
+            <span>Archive all read</span>
+          </button>
+        </>
+      )}
+    </Popover>
+  )
+}
+
+function QuietRow({ id, count }: { id: 'requests' | 'low'; count: number }) {
+  const requests = id === 'requests'
+  const Icon = requests ? UserPlus : ArrowDownToLine
+  const text = requests
+    ? `${count} message ${count === 1 ? 'request' : 'requests'}`
+    : `${count} low priority ${count === 1 ? 'chat' : 'chats'} with new messages`
+  return (
+    <div className="row-wrap">
+      <button className="row-quiet" onClick={() => useStore.getState().setTab(id)}>
+        <Icon size={15} aria-hidden="true" />
+        <span className="truncate">{text}</span>
+        <ChevronRight size={14} aria-hidden="true" />
+      </button>
+    </div>
+  )
+}
+
+function Skeleton() {
+  return (
+    <div className="inbox-list skeleton" aria-label="Loading chats">
+      {Array.from({ length: 8 }, (_, i) => (
+        <div key={i} className="row">
+          <span className="bone" style={{ width: 40, height: 40, borderRadius: '50%' }} />
+          <span className="row-text">
+            <span className="bone" style={{ width: `${40 + ((i * 17) % 30)}%`, height: 12 }} />
+            <span className="bone" style={{ width: `${60 + ((i * 23) % 35)}%`, height: 10 }} />
+          </span>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+const KINDS: [RegExp, LucideIcon][] = [
+  [/^Photo\b/, Camera],
+  [/^Video\b/, Video],
+  [/^(Voice message|Audio)\b/, Mic],
+  [/^Sticker\b/, Smile],
+  [/^File\b/, FileIcon],
+  [/^Poll\b/, BarChart3],
+  [/^Location\b/, MapPin],
+]
+
+function previewOf(c: Conversation, typing: string | undefined) {
+  if (typing) return { text: c.kind === 'dm' ? 'typing…' : `${typing} is typing…`, icon: null }
+  const last = c.lastMessage
+  if (!last) return { text: '', icon: null }
+  const body = last.text.replace(/\s+/g, ' ').trim()
+  const icon = KINDS.find(([pattern]) => pattern.test(body))?.[1] ?? null
+  const who = last.is_me
+    ? 'You: '
+    : c.kind === 'dm'
+      ? ''
+      : `${(last.sender_name || '').split(' ')[0] ?? ''}: `.replace(/^: $/, '')
+  return { text: displayName(`${who}${body}`), icon }
+}
+
+interface RowProps {
+  conversation: Conversation
+  tabbable: boolean
+  onMenu: (c: Conversation, x: number, y: number) => void
+}
+
+const Row = memo(function Row({ conversation: c, tabbable, onMenu }: RowProps) {
+  const active = useStore((s) => s.activeKey === c.key && s.view === 'inbox')
+  const cursor = useStore((s) => s.cursorKey === c.key)
+  const compact = useStore((s) => s.prefs.compact)
+  const draft = useStore((s) => s.drafts[c.key]?.text)
+  const labelsById = useStore((s) => s.labels)
+  const typing = useStore((s) => {
+    const chatId = c.chatIds.find((id) => s.typing[id])
+    return chatId ? s.typing[chatId]?.senderName : undefined
+  })
+  const now = useNow()
+  const reminded = useStore((s) =>
+    Object.values(s.reminders).some((r) => r.at > now && c.chatIds.includes(r.chat_id)),
+  )
+  const labels = useMemo(() => labelsOf(c.labels, labelsById), [c.labels, labelsById])
+  const preview = previewOf(c, typing)
+  const draftText = draft?.replace(/\s+/g, ' ').trim()
+  const PreviewIcon = preview.icon
+  const title = c.title || 'Unnamed chat'
+
+  const openMenuAt = (x: number, y: number): void => onMenu(c, x, y)
+  const onContext = (event: MouseEvent): void => {
+    event.preventDefault()
+    openMenuAt(event.clientX, event.clientY)
+  }
+  const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>): void => {
+    if (event.key !== 'ContextMenu' && !(event.key === 'F10' && event.shiftKey)) return
+    event.preventDefault()
+    const box = event.currentTarget.getBoundingClientRect()
+    openMenuAt(box.left + 48, box.top + box.height / 2)
+  }
+
+  return (
+    <div className={`row-wrap ${compact ? 'compact' : ''}`} onContextMenu={onContext}>
+      <button
+        className={`row ${active ? 'active' : ''} ${cursor ? 'cursor' : ''} ${c.unread > 0 ? 'unread' : ''}`}
+        data-key={c.key}
+        tabIndex={tabbable ? 0 : -1}
+        aria-current={active || undefined}
+        onClick={() => useStore.getState().openConversation(c.key)}
+        onKeyDown={onKeyDown}
+      >
+        <Avatar
+          name={title}
+          seed={c.contactId ?? c.key}
+          url={c.avatarUrl}
+          size={compact ? 28 : 40}
+          networks={compact ? undefined : c.networks}
+        />
+        <span className="row-text">
+          <span className="row-line">
+            <span className="row-name truncate">
+              <bdi>{displayName(title)}</bdi>
+            </span>
+            {compact && (
+              <span className="row-preview truncate">
+                {draftText ? (
+                  <>
+                    <b className="row-draft">Draft:</b> {draftText}
+                  </>
+                ) : (
+                  preview.text
+                )}
+              </span>
+            )}
+            {compact && <LabelDots labels={labels} />}
+            {compact && <Marks c={c} reminded={reminded} />}
+            <span className="row-time">
+              {c.pinned && <Pin size={11} aria-label="Pinned" />}
+              {c.snoozedUntil !== null ? (
+                <>
+                  <Clock size={11} aria-hidden="true" /> {formatWake(c.snoozedUntil, now)}
+                </>
+              ) : (
+                formatRelative(c.lastActivityAt, now)
+              )}
+            </span>
+          </span>
+          {!compact && (
+            <span className="row-line">
+              <span className={`row-preview truncate ${typing ? 'typing' : ''}`}>
+                {draftText ? (
+                  <>
+                    <b className="row-draft">Draft:</b> {draftText}
+                  </>
+                ) : (
+                  <>
+                    {PreviewIcon && (
+                      <PreviewIcon size={12} className="row-kind" aria-hidden="true" />
+                    )}
+                    {preview.text}
+                  </>
+                )}
+              </span>
+              <LabelDots labels={labels} />
+              <Marks c={c} reminded={reminded} />
+            </span>
+          )}
+        </span>
+      </button>
+      <button
+        className="icon-btn small row-more"
+        aria-label={`Actions for ${title}`}
+        aria-haspopup="menu"
+        tabIndex={-1}
+        onClick={(event) => {
+          const box = event.currentTarget.getBoundingClientRect()
+          openMenuAt(box.right - 4, box.bottom + 4)
+        }}
+      >
+        <MoreHorizontal size={16} />
+      </button>
+    </div>
+  )
+})
+
+/** Labels as small coloured dots, so every row keeps the same height. The names are in the tooltip. */
+function LabelDots({ labels }: { labels: Label[] }) {
+  if (labels.length === 0) return null
+  return (
+    <span className="row-dots" title={labels.map((l) => l.name).join(', ')}>
+      {labels.slice(0, 3).map((l) => (
+        <span key={l.id} className="label-dot" style={{ background: l.color }} />
+      ))}
+      <span className="sr-only">Labels: {labels.map((l) => l.name).join(', ')}</span>
+    </span>
+  )
+}
+
+/** Small signs after the preview: muted, reminder, mention and the unread count. */
+function Marks({ c, reminded }: { c: Conversation; reminded: boolean }) {
+  return (
+    <>
+      {reminded && <Clock size={12} className="row-muted" aria-label="Reminder set" />}
+      {c.muted && <BellOff size={13} className="row-muted" aria-label="Muted" />}
+      {c.mentions > 0 && (
+        <span className="count" aria-label={`${c.mentions} mentions`}>
+          @
+        </span>
+      )}
+      {c.unread > 0 && (
+        <span className={`count ${c.muted ? 'quiet' : ''}`} aria-label={`${c.unread} unread`}>
+          {c.unread > 99 ? '99+' : c.unread}
+        </span>
+      )}
+    </>
+  )
+}
+
+function Health() {
+  const accounts = useStore((s) => s.accounts)
+  const networks = useStore((s) => s.networks)
+  const streamOpen = useStore((s) => s.streamOpen)
+  const loaded = useStore((s) => s.loaded)
+  const online = useOnline()
+  const now = useNow()
+  if (!loaded) return null
+  const list = Object.values(accounts)
+  const lines = healthLines(list, networks, now)
+  const ok = connectedCount(list)
+  const { reconnectAccount, openSettings, showToast, setView } = useStore.getState()
+
+  return (
+    <div className="inbox-health" role="status">
+      {!online && (
+        <span>
+          <span className="status-dot warn" /> You are offline. Messages wait until you are back.
+        </span>
+      )}
+      {online && !streamOpen && (
+        <span>
+          <span className="status-dot syncing" /> Reconnecting…
+        </span>
+      )}
+      {ok > 0 && online && streamOpen && lines.length === 0 && (
+        <button onClick={() => openSettings('accounts')}>
+          <span className="status-dot" /> {ok} {ok === 1 ? 'account' : 'accounts'} connected
+        </button>
+      )}
+      {lines.map((line) => {
+        const state = accounts[line.accountId]?.state
+        const signIn = state === 'bad_credentials' || state === 'logged_out'
+        return (
+          <span key={line.accountId} title={accounts[line.accountId]?.state_message}>
+            <span className={`status-dot ${line.level}`} />
+            <span className="truncate">{line.text}</span>
+            {line.reconnect && (
+              <button
+                className="link-btn"
+                onClick={() =>
+                  signIn
+                    ? setView('add-account')
+                    : void reconnectAccount(line.accountId).catch(() =>
+                        showToast('Could not reconnect', { tone: 'error' }),
+                      )
+                }
+              >
+                {signIn ? 'Sign in' : 'Reconnect'}
+              </button>
+            )}
+          </span>
+        )
+      })}
+    </div>
+  )
+}

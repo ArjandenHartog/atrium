@@ -1,0 +1,28 @@
+# Example only. Copy it, copy .env.example to .env and fill that in.
+# TLS is not done here: put a reverse proxy in front that terminates HTTPS and
+# forwards to port 8080 (the apps refuse plain http except for localhost).
+services:
+  atrium-sync:
+    build: ../../core
+    image: atrium-sync:latest
+    # Exactly one instance: the data is one SQLite database.
+    deploy:
+      replicas: 1
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    env_file: .env
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - atrium-sync-data:/data
+    # Leave a few seconds for the last write and the checkpoint on shutdown.
+    stop_grace_period: 15s
+
+volumes:
+  atrium-sync-data:

@@ -1,0 +1,193 @@
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  nativeTheme,
+  Notification,
+  type IpcMainEvent,
+  type IpcMainInvokeEvent,
+} from 'electron'
+import { IPC, type CoreConnection, type LoginWindowParams } from '../shared/ipc'
+import { aiChat, aiTranscribe } from './ai'
+import type { CoreSupervisor } from './core'
+import type { DesktopSettingsStore } from './desktop'
+import { downloadGif, searchGifs } from './giphy'
+import { openLoginWindow } from './loginWindow'
+import { saveMedia } from './saveMedia'
+import { isSecretName, type Secrets } from './secrets'
+import { confirmationFor } from './util/confirmChange'
+import { originForKey } from './util/keyOrigin'
+import { parsePatch } from './util/settings'
+import { checkForUpdate } from './update'
+import { truncate } from './util/text'
+import { isTrustedPage } from './util/urls'
+import type { Windows } from './windows'
+
+export interface IpcDeps {
+  core: CoreSupervisor
+  windows: Windows
+  desktop: DesktopSettingsStore
+  secrets: Secrets
+  /** Origins whose pages may use the bridge: the app itself, or the dev server. */
+  origins: string[]
+}
+
+/** Only the app's own top-level page may talk to the main process. */
+function trusted(event: IpcMainEvent | IpcMainInvokeEvent, origins: string[]): boolean {
+  const frame = event.senderFrame
+  return !!frame && frame === event.sender.mainFrame && isTrustedPage(frame.url, origins)
+}
+
+const isString = (value: unknown, max: number): value is string =>
+  typeof value === 'string' && value.length <= max
+
+function readyConnection(core: CoreSupervisor): CoreConnection | null {
+  const status = core.getStatus()
+  return status.state === 'ready' ? status.connection : null
+}
+
+function isLoginParams(value: unknown): value is LoginWindowParams {
+  const v = value as Partial<LoginWindowParams> | null
+  return (
+    !!v &&
+    typeof v === 'object' &&
+    isString(v.url, 4096) &&
+    (v.userAgent === undefined || isString(v.userAgent, 1024)) &&
+    (v.waitForUrlPattern === undefined || isString(v.waitForUrlPattern, 2048)) &&
+    (v.extractJs === undefined || isString(v.extractJs, 20_000)) &&
+    Array.isArray(v.fields) &&
+    v.fields.length <= 50 &&
+    v.fields.every(
+      (f) =>
+        !!f &&
+        isString(f.id, 200) &&
+        typeof f.required === 'boolean' &&
+        Array.isArray(f.sources) &&
+        f.sources.length <= 20 &&
+        f.sources.every((s) => !!s && isString(s.type, 40) && isString(s.name, 500)),
+    )
+  )
+}
+
+/** A minimized window can still report focus on Windows, so look at more than that. */
+function isInFront(win: BrowserWindow | null): boolean {
+  return !!win && win.isFocused() && win.isVisible() && !win.isMinimized()
+}
+
+export function registerIpc(deps: IpcDeps): void {
+  const { core, windows, desktop, secrets, origins } = deps
+
+  function handle<A extends unknown[], R>(
+    channel: string,
+    fn: (event: IpcMainInvokeEvent, ...args: A) => R,
+  ): void {
+    ipcMain.handle(channel, (event, ...args) => {
+      if (!trusted(event, origins)) throw new Error('Untrusted sender')
+      return fn(event, ...(args as A))
+    })
+  }
+
+  function listen<A extends unknown[]>(
+    channel: string,
+    fn: (event: IpcMainEvent, ...args: A) => void,
+  ): void {
+    ipcMain.on(channel, (event, ...args) => {
+      if (trusted(event, origins)) fn(event, ...(args as A))
+    })
+  }
+
+  const senderWindow = (event: IpcMainEvent | IpcMainInvokeEvent): BrowserWindow | null =>
+    BrowserWindow.fromWebContents(event.sender)
+
+  handle(IPC.getConnection, () => core.connection())
+  handle(IPC.getAppVersion, () => app.getVersion())
+  handle(IPC.restartCore, () => core.restart())
+  handle(IPC.openLoginWindow, (event, params: unknown) => {
+    if (!isLoginParams(params)) throw new Error('Invalid sign-in request')
+    return openLoginWindow(params, senderWindow(event))
+  })
+
+  listen(IPC.setBadgeCount, (_event, count: unknown) => {
+    app.setBadgeCount(Math.max(0, Math.min(99_999, Math.floor(Number(count) || 0))))
+  })
+  listen(IPC.setTheme, (_event, mode: unknown) => {
+    if (mode === 'system' || mode === 'light' || mode === 'dark') nativeTheme.themeSource = mode
+  })
+  listen(IPC.openChatWindow, (_event, key: unknown) => {
+    if (isString(key, 500) && key) windows.openChat(key)
+  })
+  listen(IPC.notify, (event, payload: unknown) => {
+    const p = payload as { title?: unknown; body?: unknown; chatId?: unknown } | null
+    if (!p || !isString(p.title, 2000) || !isString(p.body, 5000) || !isString(p.chatId, 500))
+      return
+    if (!Notification.isSupported() || isInFront(senderWindow(event))) return
+    const chatId = p.chatId
+    // The renderer plays its own sound.
+    const notification = new Notification({
+      title: truncate(p.title, 120),
+      body: truncate(p.body, 400),
+      silent: true,
+    })
+    notification.on('click', () => {
+      windows.showMain()
+      windows.mainWindow?.webContents.send(IPC.notificationClick, chatId)
+    })
+    notification.show()
+    senderWindow(event)?.flashFrame(true)
+  })
+
+  handle(IPC.getDesktopSettings, () => desktop.view())
+  handle(IPC.setDesktopSettings, async (event, raw: unknown) => {
+    const patch = parsePatch(raw)
+    if (!('error' in patch)) {
+      const needed = confirmationFor(desktop.view(), patch)
+      if (needed) {
+        const options = {
+          type: 'question' as const,
+          title: 'Confirm settings change',
+          message: 'Change this setting?',
+          detail: needed.lines.join('\n'),
+          buttons: ['Cancel', 'Change'],
+          defaultId: 0,
+          cancelId: 0,
+          noLink: true,
+        }
+        const owner = senderWindow(event)
+        const { response } = owner
+          ? await dialog.showMessageBox(owner, options)
+          : await dialog.showMessageBox(options)
+        if (response !== 1) throw new Error('The change was cancelled.')
+      }
+    }
+    return desktop.update(raw)
+  })
+
+  handle(IPC.hasSecret, (_event, name: unknown) => {
+    if (!isSecretName(name)) throw new Error('Unknown key')
+    return secrets.has(name)
+  })
+  handle(IPC.setSecret, (_event, name: unknown, value: unknown, address: unknown) => {
+    if (!isSecretName(name) || typeof value !== 'string') throw new Error('Invalid key')
+    if (name !== 'ai' || !value.trim()) return secrets.set(name, value)
+    const bound = originForKey(address)
+    if ('error' in bound) throw new Error(bound.error)
+    return secrets.set(name, value, bound.origin)
+  })
+
+  handle(IPC.aiChat, (_event, params: unknown) =>
+    aiChat(secrets, params as Parameters<typeof aiChat>[1]),
+  )
+  handle(IPC.aiTranscribe, (_event, params: unknown) =>
+    aiTranscribe(secrets, params as Parameters<typeof aiTranscribe>[1], readyConnection(core)),
+  )
+  handle(IPC.searchGifs, (_event, query: unknown) => searchGifs(secrets, query))
+  handle(IPC.downloadGif, (_event, id: unknown) => downloadGif(secrets, id))
+  handle(IPC.saveMedia, (event, files: unknown) =>
+    saveMedia(files, readyConnection(core), senderWindow(event)),
+  )
+  handle(IPC.checkForUpdate, () => checkForUpdate())
+
+  core.onStatus((status) => windows.broadcast(IPC.coreStatus, status))
+  nativeTheme.on('updated', () => windows.updateChrome())
+}

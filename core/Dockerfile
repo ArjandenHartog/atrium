@@ -1,0 +1,32 @@
+# Atrium sync server. The build context is this folder. From the
+# repository root:
+#   docker build -t atrium-sync core
+#
+# The image holds one static binary and nothing else. It runs as a normal user,
+# works with a read-only root filesystem, and writes only to /data (the volume)
+# and /tmp (a tmpfs).
+
+ARG GO_VERSION=1.27
+
+FROM golang:${GO_VERSION}-alpine AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+COPY third_party ./third_party
+RUN go mod download
+COPY . ./
+ENV CGO_ENABLED=0
+RUN go build -trimpath -ldflags="-s -w" -o /out/atrium-sync ./cmd/atrium-sync \
+ && mkdir -p /out/data && chown 10001:10001 /out/data && chmod 700 /out/data
+
+FROM scratch
+COPY --from=build /out/atrium-sync /atrium-sync
+COPY --from=build --chown=10001:10001 /out/data /data
+USER 10001:10001
+ENV ATRIUM_SYNC_DATA=/data \
+    PORT=8080
+EXPOSE 8080
+VOLUME ["/data"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD ["/atrium-sync", "-healthcheck"]
+STOPSIGNAL SIGTERM
+ENTRYPOINT ["/atrium-sync"]

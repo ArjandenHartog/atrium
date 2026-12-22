@@ -1,0 +1,296 @@
+import { getClient } from '@/api/session'
+import type { Attachment, Chat, Message, Outgoing } from '@/api/types'
+import { newTxnId } from '@/lib/id'
+import { markFailed, omit, removeMessage, upsertMessages } from './reducers'
+import { conversationKeyOfChat } from './selectors'
+import type { Get, Set } from './slice'
+import type { Actions } from './types'
+
+type SendingActions = Pick<
+  Actions,
+  | 'sendText'
+  | 'sendFile'
+  | 'sendSticker'
+  | 'sendPoll'
+  | 'sendLocation'
+  | 'forward'
+  | 'vote'
+  | 'retrySend'
+  | 'undoSend'
+  | 'flushHeld'
+  | 'toggleBookmark'
+  | 'editMessage'
+  | 'deleteMessage'
+  | 'toggleReaction'
+  | 'setTyping'
+>
+
+type Send = () => Promise<Message>
+
+/** Kept until a message is delivered to the core, so a failed one can be tried again. */
+const attempts = new Map<string, Send>()
+const holds = new Map<string, { timer: ReturnType<typeof setTimeout>; go: () => void }>()
+
+const errorText = (error: unknown): string =>
+  error instanceof Error ? error.message : 'Could not send'
+
+const attachmentKind = (mime: string): Attachment['kind'] => {
+  const major = mime.split('/')[0]
+  return major === 'image' || major === 'video' || major === 'audio' ? major : 'file'
+}
+
+export function createSendingActions(set: Set, get: Get): SendingActions {
+  const put = (message: Message): void =>
+    set((s) => ({ messages: upsertMessages(s.messages, [message]) }))
+
+  async function attempt(chatId: string, txn: string, send: Send): Promise<void> {
+    attempts.set(txn, send)
+    try {
+      put(await send())
+      attempts.delete(txn)
+    } catch (error) {
+      set((s) => ({ messages: markFailed(s.messages, chatId, txn, errorText(error)) }))
+    }
+  }
+
+  function hold(txn: string): Promise<void> {
+    const wait = get().prefs.undoSend * 1000
+    if (wait === 0) return Promise.resolve()
+    return new Promise((resolve) => {
+      const go = (): void => {
+        clearTimeout(holds.get(txn)?.timer)
+        holds.delete(txn)
+        set((s) => ({ held: omit(s.held, txn) }))
+        resolve()
+      }
+      holds.set(txn, { timer: setTimeout(go, wait), go })
+      set((s) => ({ held: { ...s.held, [txn]: Date.now() + wait } }))
+    })
+  }
+
+  /** Shows a message at once and sends it, after the time to take it back. */
+  async function deliver(
+    chat: Chat,
+    out: Partial<Outgoing>,
+    partial: Partial<Message>,
+    send: (out: Outgoing) => Promise<Message>,
+  ): Promise<void> {
+    const txn = newTxnId()
+    const list = get().messages[chat.id] ?? []
+    const quoted = out.reply_to ? list.find((m) => m.id === out.reply_to) : undefined
+    put({
+      id: `pending:${txn}`,
+      chat_id: chat.id,
+      account_id: chat.account_id,
+      network: chat.network,
+      sender: { id: 'me', name: 'You', is_me: true },
+      timestamp: Date.now(),
+      kind: 'text',
+      text: '',
+      attachments: [],
+      reactions: [],
+      status: 'pending',
+      client_txn_id: txn,
+      thread_root: out.thread_root,
+      reply_to: quoted && {
+        id: quoted.id,
+        sender_name: quoted.sender.name,
+        text: quoted.text,
+      },
+      ...partial,
+    })
+    await hold(txn)
+    await attempt(chat.id, txn, () => send({ ...out, client_txn_id: txn }))
+  }
+
+  return {
+    async sendText(chatId, text, out = {}) {
+      const chat = get().chats[chatId]
+      const trimmed = text.trim()
+      if (!chat || !trimmed) return
+      await deliver(chat, out, { text: trimmed }, (o) =>
+        getClient().sendMessage(chatId, { ...o, text: trimmed }),
+      )
+    },
+
+    async sendFile(chatId, file, caption = '', out = {}, options = {}) {
+      const chat = get().chats[chatId]
+      if (!chat) return
+      const attachment: Attachment = {
+        id: newTxnId(),
+        kind: options.sticker ? 'sticker' : attachmentKind(file.type),
+        mime: file.type || 'application/octet-stream',
+        name: file.name,
+        size: file.size,
+        width: options.width,
+        height: options.height,
+        duration_ms: options.duration_ms,
+        voice: options.voice,
+        waveform: options.waveform,
+        url: URL.createObjectURL(file),
+      }
+      await deliver(chat, out, { kind: 'media', text: caption, attachments: [attachment] }, (o) =>
+        getClient().sendFile(chatId, file, caption, o, options),
+      )
+    },
+
+    async sendSticker(chatId, sticker) {
+      const chat = get().chats[chatId]
+      if (!chat) return
+      await deliver(chat, {}, { kind: 'media', attachments: [sticker] }, (o) =>
+        getClient().sendMessage(chatId, { ...o, media_id: sticker.id, sticker: true }),
+      )
+    },
+
+    async sendPoll(chatId, poll, out = {}) {
+      const chat = get().chats[chatId]
+      if (!chat) return
+      const shown = {
+        question: poll.question,
+        options: poll.options.map((text, i) => ({
+          id: String(i),
+          text,
+          votes: 0,
+          me: false,
+          voters: [],
+        })),
+        max_choices: poll.multiple ? poll.options.length : 1,
+        total_voters: 0,
+        closed: false,
+      }
+      await deliver(chat, out, { poll: shown }, (o) =>
+        getClient().sendPoll(chatId, { ...o, ...poll }),
+      )
+    },
+
+    async sendLocation(chatId, place) {
+      const chat = get().chats[chatId]
+      if (!chat) return
+      await deliver(chat, {}, { location: place }, (o) =>
+        getClient().sendLocation(chatId, { ...o, ...place }),
+      )
+    },
+
+    async forward(message, chatIds) {
+      const results = await Promise.allSettled(
+        chatIds.map((id) => getClient().forward(message.id, id, newTxnId())),
+      )
+      const failed = results.filter((r) => r.status === 'rejected')
+      results.forEach((r) => r.status === 'fulfilled' && put(r.value))
+      const reason = failed[0]?.reason as unknown
+      if (failed.length > 0) {
+        get().showToast(`Could not forward to ${failed.length}: ${errorText(reason)}`, {
+          tone: 'error',
+        })
+      } else {
+        get().showToast(chatIds.length === 1 ? 'Forwarded' : `Forwarded to ${chatIds.length} chats`)
+      }
+    },
+
+    async vote(message, answers) {
+      const before = message.poll
+      if (!before) return
+      const voted = before.options.some((o) => o.me)
+      put({
+        ...message,
+        poll: {
+          ...before,
+          total_voters: before.total_voters + (answers.length > 0 ? 1 : 0) - (voted ? 1 : 0),
+          options: before.options.map((o) => {
+            const me = answers.includes(o.id)
+            return { ...o, me, votes: o.votes + Number(me) - Number(o.me) }
+          }),
+        },
+      })
+      try {
+        put(await getClient().vote(message.id, answers))
+      } catch (error) {
+        put(message)
+        get().showToast(errorText(error), { tone: 'error' })
+      }
+    },
+
+    async retrySend(message) {
+      const txn = message.client_txn_id
+      if (!txn) return
+      put({ ...message, status: 'pending', error: undefined })
+      const send =
+        attempts.get(txn) ??
+        (() =>
+          getClient().sendMessage(message.chat_id, {
+            text: message.text,
+            reply_to: message.reply_to?.id,
+            thread_root: message.thread_root,
+            client_txn_id: txn,
+          }))
+      await attempt(message.chat_id, txn, send)
+    },
+
+    undoSend(txn) {
+      const id = txn ?? [...holds.keys()].at(-1)
+      const held = id ? holds.get(id) : undefined
+      if (!id || !held) return false
+      clearTimeout(held.timer)
+      holds.delete(id)
+      const message = Object.values(get().messages)
+        .flat()
+        .find((m) => m.client_txn_id === id)
+      set((s) => ({
+        held: omit(s.held, id),
+        messages: message ? removeMessage(s.messages, message.chat_id, message.id) : s.messages,
+      }))
+      const key = message ? conversationKeyOfChat(get(), message.chat_id) : null
+      if (key && message?.text && !get().drafts[key]) get().setDraft(key, message.text)
+      return true
+    },
+
+    flushHeld() {
+      for (const { go } of [...holds.values()]) go()
+    },
+
+    async toggleBookmark(message) {
+      try {
+        const saved = await getClient().bookmark(message.id, !message.bookmarked_at)
+        put(saved)
+        get().showToast(saved.bookmarked_at ? 'Saved to bookmarks' : 'Bookmark removed')
+      } catch {
+        get().showToast('Could not change the bookmark', { tone: 'error' })
+      }
+    },
+
+    async editMessage(message, text) {
+      set({ editing: null })
+      try {
+        put(await getClient().editMessage(message.id, text))
+      } catch (error) {
+        get().showToast(errorText(error), { tone: 'error' })
+      }
+    },
+
+    async deleteMessage(message) {
+      try {
+        await getClient().deleteMessage(message.id)
+        put({ ...message, deleted: true, text: '', attachments: [], reactions: [] })
+      } catch {
+        get().showToast('Could not delete the message', { tone: 'error' })
+      }
+    },
+
+    async toggleReaction(message, key) {
+      const mine = message.reactions.some((r) => r.key === key && r.me)
+      try {
+        put(
+          await (mine ? getClient().unreact(message.id, key) : getClient().react(message.id, key)),
+        )
+      } catch {
+        get().showToast('Could not send the reaction', { tone: 'error' })
+      }
+    },
+
+    setTyping(chatId, typing) {
+      void getClient()
+        .setTyping(chatId, typing)
+        .catch(() => undefined)
+    },
+  }
+}

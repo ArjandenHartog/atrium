@@ -1,0 +1,364 @@
+import { Ban, MessagesSquare, MoreHorizontal, Reply, SmilePlus } from 'lucide-react'
+import { displayName } from '@/lib/files'
+import {
+  memo,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+} from 'react'
+import type { Message, Receipt } from '@/api/types'
+import { Avatar } from '@/components/Avatar'
+import { translate } from '@/lib/ai'
+import { avatarColor } from '@/lib/colors'
+import { isBigEmoji } from '@/lib/emoji'
+import { plainText, richText } from '@/lib/richtext'
+import { formatClock } from '@/lib/time'
+import { useStore } from '@/store'
+import { AttachmentList, LinkCard, LocationCard } from './thread-parts/Attachments'
+import { ContactCards, ForwardedLabel } from './thread-parts/Contacts'
+import { fullDate } from './thread-parts/format'
+import { isSettled, MessageMenu, type MenuMode, type MenuState } from './thread-parts/MessageMenu'
+import { PollView } from './thread-parts/PollView'
+import { FailedLine, MetaLine } from './thread-parts/Status'
+
+export interface MessageRowProps {
+  message: Message
+  firstInGroup?: boolean
+  lastInGroup?: boolean
+  /** The time stands under this message; false shows it on hover only. */
+  timeBelow?: boolean
+  /** Show the sender's name above the first message of a group chat. */
+  showSender?: boolean
+  /** Leave room for the sender's photo (group chats). */
+  reserveAvatar?: boolean
+  highlighted?: boolean
+  /**
+   * "timeline" is the main conversation. "panel" is for the thread and find panels: no thread
+   * link and no "reply in thread", and `onReply` can take over the reply button.
+   */
+  context?: 'timeline' | 'panel'
+  /** Show delivery state (sent, delivered, read) in the line under the message. */
+  showStatus?: boolean
+  /** Group chats: who has read up to this message. */
+  seenBy?: Receipt[]
+  onReply?: (message: Message) => void
+}
+
+type Translation = { state: 'busy' | 'done' | 'error'; text: string }
+
+export const MessageRow = memo(function MessageRow(props: MessageRowProps) {
+  const {
+    message: m,
+    firstInGroup = true,
+    lastInGroup = true,
+    timeBelow = true,
+    showSender = false,
+    reserveAvatar = false,
+    highlighted = false,
+    context = 'timeline',
+    showStatus = false,
+    seenBy,
+    onReply,
+  } = props
+  const me = m.sender.is_me
+  // Memoised rows redraw when the 12/24-hour setting changes, so their times follow it.
+  useStore((s) => s.prefs.clock)
+  const inOpenThread = useStore((s) => s.side?.type === 'thread' && s.side.root.id === m.id)
+  const settled = isSettled(m)
+  const row = useRef<HTMLDivElement>(null)
+  const bubble = useRef<HTMLDivElement>(null)
+  const [menu, setMenu] = useState<MenuState | null>(null)
+  const [translation, setTranslation] = useState<Translation | null>(null)
+
+  const hasPoll = !!m.poll
+  const hideText =
+    hasPoll ||
+    !!m.contacts?.length ||
+    (!!m.location && (m.text === '' || m.text === m.location.name || /^https?:\/\//.test(m.text)))
+  const showBubble = m.deleted || (m.text !== '' && !hideText)
+  const big =
+    !m.deleted && !m.reply_to && m.attachments.length === 0 && !m.location && isBigEmoji(m.text)
+  const content = useMemo(
+    () => (m.html ? richText(displayName(m.html)) : plainText(displayName(m.text))),
+    [m.html, m.text],
+  )
+
+  const selectionText = (): string => {
+    const sel = window.getSelection()
+    if (!sel || sel.isCollapsed || !row.current?.contains(sel.anchorNode)) return ''
+    return sel.toString().trim()
+  }
+  const openMenu = (anchor: MenuState['anchor'], mode: MenuMode = 'menu'): void =>
+    setMenu({ anchor, mode, selection: selectionText() })
+
+  const onContextMenu = (event: ReactMouseEvent): void => {
+    const target = event.target as HTMLElement
+    // Events of the floating menu bubble through React, but it is not part of the row.
+    if (!row.current?.contains(target) || target.closest('a, input, audio, video')) return
+    if (m.deleted && m.status !== 'failed') return
+    event.preventDefault()
+    openMenu({ x: event.clientX, y: event.clientY })
+  }
+
+  const onKeyDown = (event: ReactKeyboardEvent): void => {
+    if (event.target !== event.currentTarget) return
+    if (
+      event.key === 'Enter' ||
+      event.key === 'ContextMenu' ||
+      (event.key === 'F10' && event.shiftKey)
+    ) {
+      event.preventDefault()
+      const box = (bubble.current ?? row.current)?.getBoundingClientRect()
+      if (box) openMenu({ x: box.left + 12, y: box.bottom - 4 })
+    }
+  }
+
+  const startTranslation = (): void => {
+    setTranslation({ state: 'busy', text: '' })
+    translate(m.text).then(
+      (text) => setTranslation({ state: 'done', text: text.trim() }),
+      (error: unknown) =>
+        setTranslation({
+          state: 'error',
+          text: error instanceof Error ? error.message : 'Could not translate this message.',
+        }),
+    )
+  }
+
+  const classes = [
+    'msg',
+    me ? 'me' : 'them',
+    firstInGroup && 'first',
+    lastInGroup && 'last',
+    highlighted && 'highlighted',
+    m.status === 'pending' && 'pending',
+    menu && 'menu-open',
+  ]
+  const who = me ? 'You' : m.sender.name
+  const timeUnder = lastInGroup && timeBelow
+  const showMeta = timeUnder || !!m.bookmarked_at || (seenBy?.length ?? 0) > 0 || showStatus
+
+  return (
+    <div
+      ref={row}
+      className={classes.filter(Boolean).join(' ')}
+      role="group"
+      aria-label={`${who}, ${formatClock(m.timestamp)}`}
+      tabIndex={-1}
+      data-message={m.id}
+      onContextMenu={onContextMenu}
+      onKeyDown={onKeyDown}
+    >
+      {reserveAvatar && !me && (
+        <span className="msg-avatar">
+          {lastInGroup && (
+            <Avatar name={m.sender.name} seed={m.sender.id} url={m.sender.avatar_url} size={28} />
+          )}
+        </span>
+      )}
+      <div className="msg-body">
+        {showSender && (
+          <span
+            className="msg-sender"
+            style={{ '--sender': avatarColor(m.sender.id) } as CSSProperties}
+          >
+            <bdi>{displayName(m.sender.name)}</bdi>
+          </span>
+        )}
+        <div className="msg-line">
+          <div className="msg-content">
+            <ForwardedLabel message={m} />
+            {!m.deleted && <AttachmentList message={m} />}
+            <ContactCards message={m} />
+            {!m.deleted && m.location && <LocationCard location={m.location} />}
+            {!m.deleted && m.poll && <PollView message={m} />}
+            {showBubble && (
+              <div
+                ref={bubble}
+                className={`bubble ${big ? 'big' : ''} ${m.deleted ? 'deleted' : ''}`}
+                title={fullDate(m.timestamp)}
+              >
+                {m.reply_to && !m.deleted && <Quote message={m} />}
+                {m.deleted ? (
+                  <>
+                    <Ban size={13} aria-hidden="true" /> Message deleted
+                  </>
+                ) : (
+                  <span className="msg-text">{content}</span>
+                )}
+                {m.edited_at && !m.deleted && (
+                  <button
+                    type="button"
+                    className="edited"
+                    onClick={() => useStore.getState().openDialog({ type: 'edits', message: m })}
+                  >
+                    edited
+                  </button>
+                )}
+              </div>
+            )}
+            {!m.deleted && m.reply_to && !showBubble && <Quote message={m} standalone />}
+            {!m.deleted && m.previews?.slice(0, 2).map((p) => <LinkCard key={p.url} preview={p} />)}
+          </div>
+          {!m.deleted && (settled || m.status === 'failed') && (
+            <Toolbar
+              message={m}
+              context={context}
+              onReply={onReply}
+              onOpen={(el, mode) => openMenu({ el }, mode)}
+            />
+          )}
+          {!timeUnder && !m.deleted && (
+            <time className="msg-time" dateTime={new Date(m.timestamp).toISOString()}>
+              {formatClock(m.timestamp)}
+            </time>
+          )}
+        </div>
+        {translation && <TranslationView value={translation} onHide={() => setTranslation(null)} />}
+        {m.reactions.length > 0 && <Reactions message={m} />}
+        {context === 'timeline' && !inOpenThread && (m.thread_count ?? 0) > 0 && (
+          <button
+            type="button"
+            className="thread-link"
+            onClick={() => useStore.getState().setSide({ type: 'thread', root: m })}
+          >
+            <MessagesSquare size={13} aria-hidden="true" />
+            {m.thread_count === 1 ? '1 reply' : `${m.thread_count} replies`}
+          </button>
+        )}
+        {m.status === 'failed' && <FailedLine message={m} />}
+        {showMeta && !m.deleted && (
+          <MetaLine message={m} withState={showStatus} seenBy={seenBy} showTime={timeUnder} />
+        )}
+      </div>
+      {menu && (
+        <MessageMenu
+          message={m}
+          state={menu}
+          context={context}
+          onReply={onReply}
+          onTranslate={startTranslation}
+          onMode={(mode) => setMenu({ ...menu, mode })}
+          onClose={() => setMenu(null)}
+        />
+      )}
+    </div>
+  )
+})
+
+function Quote({ message, standalone = false }: { message: Message; standalone?: boolean }) {
+  const quoted = message.reply_to
+  if (!quoted) return null
+  return (
+    <button
+      type="button"
+      className={`quote ${standalone ? 'standalone' : ''}`}
+      aria-label={`Go to the message from ${displayName(quoted.sender_name)}`}
+      onClick={() =>
+        void useStore.getState().openMessage({ id: quoted.id, chat_id: message.chat_id })
+      }
+    >
+      <b className="truncate">
+        <bdi>{displayName(quoted.sender_name)}</bdi>
+      </b>
+      <span className="truncate">
+        <bdi>{displayName(quoted.text) || 'Attachment'}</bdi>
+      </span>
+    </button>
+  )
+}
+
+function TranslationView({ value, onHide }: { value: Translation; onHide: () => void }) {
+  const language = useStore((s) => s.prefs.language)
+  return (
+    <div
+      className={`translation ${value.state}`}
+      role={value.state === 'error' ? 'alert' : undefined}
+    >
+      <span className="translation-label">
+        {value.state === 'error' ? 'Could not translate' : `Translated to ${language}`}
+        <button type="button" className="link-btn" onClick={onHide}>
+          Hide
+        </button>
+      </span>
+      {value.state === 'busy' ? (
+        <span className="spinner" role="status" aria-label="Translating" />
+      ) : (
+        <span>{value.text}</span>
+      )}
+    </div>
+  )
+}
+
+function Toolbar(props: {
+  message: Message
+  context: 'timeline' | 'panel'
+  onReply?: (message: Message) => void
+  onOpen: (el: HTMLElement, mode: MenuMode) => void
+}) {
+  const { message, context, onReply, onOpen } = props
+  const caps = useStore((s) => s.chats[message.chat_id]?.capabilities)
+  const settled = isSettled(message)
+  const reply = (): void => (onReply ? onReply(message) : useStore.getState().setReplyTo(message))
+  return (
+    <div className="msg-actions">
+      {settled && caps?.react && (
+        <button
+          type="button"
+          className="mini-btn"
+          aria-label="React"
+          title="React"
+          onClick={(e) => onOpen(e.currentTarget, 'react')}
+        >
+          <SmilePlus size={15} />
+        </button>
+      )}
+      {settled && caps?.reply && (
+        <button type="button" className="mini-btn" aria-label="Reply" title="Reply" onClick={reply}>
+          <Reply size={15} />
+        </button>
+      )}
+      <button
+        type="button"
+        className="mini-btn"
+        aria-label="More"
+        aria-haspopup="menu"
+        title="More"
+        data-context={context}
+        onClick={(e) => onOpen(e.currentTarget, 'menu')}
+      >
+        <MoreHorizontal size={15} />
+      </button>
+    </div>
+  )
+}
+
+function Reactions({ message }: { message: Message }) {
+  const canReact = useStore((s) => s.chats[message.chat_id]?.capabilities.react ?? false)
+  return (
+    <div className="reactions">
+      {message.reactions.map((r) => {
+        const who = r.senders.length > 0 ? r.senders.join(', ') : ''
+        return (
+          <button
+            key={r.key}
+            type="button"
+            aria-pressed={r.me}
+            disabled={!canReact}
+            title={who}
+            aria-label={`${r.key}, ${r.count}${who ? `: ${who}` : ''}. ${
+              r.me ? 'Remove your reaction' : 'React with this too'
+            }`}
+            onClick={() => void useStore.getState().toggleReaction(message, r.key)}
+          >
+            {r.key}
+            {r.count > 1 && <span>{r.count}</span>}
+          </button>
+        )
+      })}
+    </div>
+  )
+}

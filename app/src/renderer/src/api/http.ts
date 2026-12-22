@@ -1,0 +1,328 @@
+import type { CoreConnection } from '@shared/ipc'
+import { ApiError, type StreamHandle, type StreamHandlers } from './client'
+import { openReconnectingStream } from './stream'
+import type {
+  Account,
+  Chat,
+  ChatFilter,
+  ChatPatch,
+  Contact,
+  Edit,
+  FileOptions,
+  GroupSpec,
+  Health,
+  Label,
+  LoginStep,
+  MergeSuggestion,
+  Message,
+  Network,
+  Outgoing,
+  Person,
+  Receipt,
+  Reminder,
+  Scheduled,
+  SearchResult,
+  SendMessageBody,
+  Storage,
+  SyncApproval,
+  SyncCredentials,
+  SyncDevice,
+  SyncPairStatus,
+  SyncStatus,
+} from './types'
+
+type Query = Record<string, string | number | undefined>
+
+interface RequestOptions {
+  query?: Query
+  body?: unknown
+  form?: FormData
+  /** The raw bytes of a file as the whole body. */
+  bytes?: Blob
+  signal?: AbortSignal
+}
+
+function withQuery(path: string, query?: Query): string {
+  if (!query) return path
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined && value !== '') params.set(key, String(value))
+  }
+  const qs = params.toString()
+  return qs ? `${path}?${qs}` : path
+}
+
+/** Everything the UI needs from the core. */
+export type AtriumClient = ReturnType<typeof createHttpClient>
+
+/** Typed client for the core's HTTP + WebSocket API. */
+export function createHttpClient({ baseUrl, token, mediaToken }: CoreConnection) {
+  async function raw(method: string, path: string, options: RequestOptions = {}) {
+    const headers: Record<string, string> = { Authorization: `Bearer ${token}` }
+    let body: BodyInit | undefined = options.form ?? options.bytes
+    if (!body && options.body !== undefined) {
+      headers['Content-Type'] = 'application/json'
+      body = JSON.stringify(options.body)
+    }
+    const response = await fetch(`${baseUrl}${withQuery(path, options.query)}`, {
+      method,
+      headers,
+      body,
+      // Lets a message that was held back still leave while the window closes.
+      keepalive: typeof body === 'string' && body.length < 60_000,
+      signal: options.signal,
+    })
+    if (response.ok) return response
+    let code = 'http_error'
+    let message = `${method} ${path} failed (${response.status})`
+    try {
+      const payload = (await response.json()) as { error?: { code?: string; message?: string } }
+      code = payload.error?.code ?? code
+      message = payload.error?.message ?? message
+    } catch {
+      // Body was not JSON; keep the generic message.
+    }
+    throw new ApiError(response.status, code, message)
+  }
+
+  async function request<T>(method: string, path: string, options?: RequestOptions): Promise<T> {
+    const response = await raw(method, path, options)
+    return (response.status === 204 ? undefined : await response.json()) as T
+  }
+
+  const get = <T>(path: string, query?: Query) => request<T>('GET', path, { query })
+  const post = <T>(path: string, body?: unknown, signal?: AbortSignal) =>
+    request<T>('POST', path, { body, signal })
+  const put = <T>(path: string, body?: unknown) => request<T>('PUT', path, { body })
+  const patch = <T>(path: string, body: unknown) => request<T>('PATCH', path, { body })
+  const del = <T = void>(path: string) => request<T>('DELETE', path)
+
+  const enc = encodeURIComponent
+  const chat = (id: string, rest = ''): string => `/v1/chats/${enc(id)}${rest}`
+  const message = (id: string, rest = ''): string => `/v1/messages/${enc(id)}${rest}`
+  const account = (id: string, rest = ''): string => `/v1/accounts/${enc(id)}${rest}`
+  const login = (id: string, rest = ''): string => `/v1/logins/${enc(id)}${rest}`
+
+  return {
+    health: () => get<Health>('/v1/health'),
+    networks: () => get<Network[]>('/v1/networks'),
+    storage: () => get<Storage>('/v1/storage'),
+    cleanStorage: () => post<{ freed_bytes: number }>('/v1/storage/clean'),
+
+    accounts: () => get<Account[]>('/v1/accounts'),
+    reconnectAccount: (id: string) => post<Account>(account(id, '/reconnect')),
+    removeAccount: (id: string) => del(account(id)),
+    renameAccount: (id: string, customName: string) =>
+      patch<Account>(account(id), { custom_name: customName }),
+    accountPeople: (id: string) => get<Person[]>(account(id, '/people')),
+    findPerson: (id: string, identifier: string) =>
+      post<Person>(account(id, '/people/find'), { identifier }),
+    startChat: (id: string, personId: string) =>
+      post<Chat>(account(id, '/chats'), { person_id: personId }),
+    groupSpecs: (id: string) => get<GroupSpec[]>(account(id, '/groups')),
+    createGroup: (id: string, body: { type: string; name: string; people: string[] }) =>
+      post<Chat>(account(id, '/groups'), body),
+
+    startLogin: (network: string, flowId: string) =>
+      post<LoginStep>('/v1/logins', { network, flow_id: flowId }),
+    submitLogin: (
+      id: string,
+      body: {
+        step_id: string
+        fields?: Record<string, string>
+        cookies?: Record<string, string>
+      },
+    ) => post<LoginStep>(login(id, '/submit'), body),
+    waitLogin: (id: string, stepId: string, signal?: AbortSignal) =>
+      post<LoginStep>(login(id, '/wait'), { step_id: stepId }, signal),
+    cancelLogin: (id: string) => del(login(id)),
+
+    chats: (query: { filter: ChatFilter; cursor?: string; limit?: number }) =>
+      get<{ chats: Chat[]; next_cursor?: string }>('/v1/chats', { ...query }),
+    patchChat: (id: string, body: ChatPatch) => patch<Chat>(chat(id), body),
+    /** One patch for up to 5,000 chats in one request; the answer says which ones worked. */
+    patchChats: (ids: string[], body: ChatPatch) =>
+      patch<{ results: { id: string; ok: boolean; error?: string }[] }>('/v1/chats', {
+        ids,
+        patch: body,
+      }),
+    /** `receipt: false` reads without telling the other side. */
+    markRead: (id: string, receipt: boolean) => post<Chat>(chat(id, '/read'), { receipt }),
+    markUnread: (id: string) => post<Chat>(chat(id, '/unread')),
+    setTyping: (id: string, typing: boolean) => post<void>(chat(id, '/typing'), { typing }),
+    members: (id: string) => get<Person[]>(chat(id, '/members')),
+    addMember: (id: string, personId: string) =>
+      post<Chat>(chat(id, '/members'), { person_id: personId }),
+    removeMember: (id: string, personId: string) =>
+      del<Chat>(chat(id, `/members/${enc(personId)}`)),
+    renameGroup: (id: string, name: string) => post<Chat>(chat(id, '/rename'), { name }),
+    setChatAvatar: (id: string, image: Blob) =>
+      request<Chat>('PUT', chat(id, '/avatar'), { bytes: image }),
+    removeChatAvatar: (id: string) => del<Chat>(chat(id, '/avatar')),
+    leaveChat: (id: string) => post<void>(chat(id, '/leave')),
+    deleteChat: (id: string) => del(chat(id)),
+    acceptRequest: (id: string) => post<Chat>(chat(id, '/accept')),
+    block: (id: string, block: boolean, report = false) =>
+      post<Chat>(chat(id, '/block'), { block, report }),
+    setDisappearing: (id: string, seconds: number) =>
+      post<Chat>(chat(id, '/disappearing'), { seconds }),
+    receipts: (id: string) => get<Receipt[]>(chat(id, '/receipts')),
+    setChatLabels: (id: string, labels: string[]) => put<Chat>(chat(id, '/labels'), { labels }),
+    exportChat: async (id: string, format: 'txt' | 'json') =>
+      (await raw('GET', chat(id, '/export'), { query: { format } })).blob(),
+
+    messages: (query: { chatIds: string[]; before?: number; limit?: number }) =>
+      get<{ messages: Message[]; has_more: boolean }>('/v1/messages', {
+        chat_ids: query.chatIds.join(','),
+        before: query.before,
+        limit: query.limit ?? 50,
+      }),
+    message: (id: string) => get<Message>(message(id)),
+    thread: (id: string) => get<Message[]>(message(id, '/thread')),
+    edits: (id: string) => get<Edit[]>(message(id, '/edits')),
+    sendMessage: (chatId: string, body: SendMessageBody) =>
+      post<Message>(chat(chatId, '/messages'), body),
+    sendFile: (
+      chatId: string,
+      file: File,
+      caption: string,
+      out: Outgoing,
+      options: FileOptions = {},
+    ) => {
+      const form = new FormData()
+      const fields: Record<string, unknown> = { caption, ...out, ...options }
+      for (const [key, value] of Object.entries(fields)) {
+        if (value === undefined || value === false) continue
+        form.set(key, typeof value === 'object' ? JSON.stringify(value) : String(value))
+      }
+      form.set('file', file)
+      return request<Message>('POST', chat(chatId, '/messages'), { form })
+    },
+    sendPoll: (
+      chatId: string,
+      body: Outgoing & { question: string; options: string[]; multiple: boolean },
+    ) => post<Message>(chat(chatId, '/polls'), body),
+    sendLocation: (chatId: string, body: Outgoing & { lat: number; lng: number; name?: string }) =>
+      post<Message>(chat(chatId, '/location'), body),
+    vote: (id: string, answers: string[]) => post<Message>(message(id, '/vote'), { answers }),
+    refreshPoll: (id: string) => post<Message>(message(id, '/refresh')),
+    retryMedia: (id: string, ref: string) => post<Message>(message(id, '/retry-media'), { ref }),
+    forward: (id: string, chatId: string, clientTxnId: string) =>
+      post<Message>(message(id, '/forward'), { chat_id: chatId, client_txn_id: clientTxnId }),
+    editMessage: (id: string, text: string) => patch<Message>(message(id), { text }),
+    deleteMessage: (id: string) => del(message(id)),
+    react: (id: string, key: string) => post<Message>(message(id, '/reactions'), { key }),
+    unreact: (id: string, key: string) => del<Message>(message(id, `/reactions/${enc(key)}`)),
+    bookmark: (id: string, on: boolean) =>
+      request<Message>(on ? 'PUT' : 'DELETE', message(id, '/bookmark')),
+    bookmarks: () => get<Message[]>('/v1/bookmarks'),
+
+    scheduled: () => get<Scheduled[]>('/v1/scheduled'),
+    schedule: (
+      chatId: string,
+      body: Outgoing & { text: string; send_at: number; cancel_on_reply: boolean },
+    ) => post<Scheduled>(chat(chatId, '/scheduled'), body),
+    patchScheduled: (id: string, body: { text?: string; send_at?: number }) =>
+      patch<Scheduled>(`/v1/scheduled/${enc(id)}`, body),
+    removeScheduled: (id: string) => del(`/v1/scheduled/${enc(id)}`),
+    sendScheduled: (id: string) => post<Message>(`/v1/scheduled/${enc(id)}/send`),
+
+    labels: () => get<Label[]>('/v1/labels'),
+    saveLabel: ({ id, ...body }: Label) => put<Label>(`/v1/labels/${enc(id)}`, body),
+    removeLabel: (id: string) => del(`/v1/labels/${enc(id)}`),
+    reminders: () => get<Reminder[]>('/v1/reminders'),
+    saveReminder: (id: string, body: Partial<Reminder>) =>
+      put<Reminder>(`/v1/reminders/${enc(id)}`, body),
+    removeReminder: (id: string) => del(`/v1/reminders/${enc(id)}`),
+
+    contacts: (q?: string) => get<Contact[]>('/v1/contacts', { q }),
+    renameContact: (id: string, name: string) =>
+      patch<Contact>(`/v1/contacts/${enc(id)}`, { display_name: name }),
+    mergeContacts: (contactIds: string[]) =>
+      post<Contact>('/v1/contacts/merge', { contact_ids: contactIds }),
+    unmergeContact: (id: string, identity: { account_id: string; remote_id: string }) =>
+      post<{ contact: Contact; split: Contact }>(`/v1/contacts/${enc(id)}/unmerge`, {
+        account_id: identity.account_id,
+        remote_id: identity.remote_id,
+      }),
+    suggestions: () => get<MergeSuggestion[]>('/v1/contacts/suggestions'),
+    dismissSuggestion: (id: string) => post<void>(`/v1/contacts/suggestions/${enc(id)}/dismiss`),
+
+    search: (q: string, options: { limit?: number; chatIds?: string[] } = {}) =>
+      get<SearchResult>('/v1/search', {
+        q,
+        limit: options.limit ?? 30,
+        chat_ids: options.chatIds?.join(','),
+      }),
+
+    // Account and sync (optional).
+    syncStatus: () => get<SyncStatus>('/v1/sync/status'),
+    syncNow: () => post<SyncStatus>('/v1/sync/now'),
+    syncSignUp: (c: SyncCredentials) => post<{ recovery_key: string }>('/v1/sync/signup', c),
+    syncSignIn: (c: SyncCredentials) => post<SyncStatus>('/v1/sync/signin', c),
+    syncRelogin: (password: string) => post<SyncStatus>('/v1/sync/relogin', { password }),
+    syncSignOut: (removeLocal: boolean) =>
+      post<SyncStatus>('/v1/sync/signout', { remove_local: removeLocal }),
+    syncRecover: (c: SyncCredentials & { recovery_key: string }) =>
+      post<{ recovery_key: string }>('/v1/sync/recover', c),
+    syncStartOver: (c: { server: string; user: string }) =>
+      post<{ wait_ms: number }>('/v1/sync/start-over/request', c),
+    syncConfirmStartOver: (c: { server: string; user: string }) =>
+      post<void>('/v1/sync/start-over/confirm', c),
+    syncChangePassword: (body: {
+      old_password?: string
+      new_password: string
+      revoke_others: boolean
+      rotate?: boolean
+    }) => post<{ recovery_key?: string }>('/v1/sync/password', body),
+    /** Replaces the data key and the recovery key; the password proves it is you. */
+    syncNewRecoveryKey: (password: string) =>
+      post<{ recovery_key: string }>('/v1/sync/recovery-key', { password }),
+    syncRekey: (password: string) => post<{ recovery_key: string }>('/v1/sync/rekey', { password }),
+    syncAcceptWarning: () => post<SyncStatus>('/v1/sync/warning/accept'),
+    syncConfirmRecoveryKey: () => post<void>('/v1/sync/recovery-key/confirm'),
+    syncDeleteAccount: () => del('/v1/sync/account'),
+    syncDevices: () => get<SyncDevice[]>('/v1/sync/devices'),
+    syncRevokeDevice: (id: string) => del(`/v1/sync/devices/${enc(id)}`),
+    /** Signs a computer out and replaces the key (needs the password). */
+    syncRevokeDeviceKey: (id: string, password: string) =>
+      post<{ recovery_key: string }>(`/v1/sync/devices/${enc(id)}/revoke`, { password }),
+    syncPairStart: (body: { server: string; user: string; label: string }) =>
+      post<void>('/v1/sync/pair', body),
+    syncPairStatus: () => get<SyncPairStatus>('/v1/sync/pair'),
+    syncApprovals: () => get<SyncApproval[]>('/v1/sync/approvals'),
+    syncApprove: (id: string, code: string) =>
+      post<void>(`/v1/sync/approvals/${enc(id)}/approve`, { code }),
+    syncDeny: (id: string) => del(`/v1/sync/approvals/${enc(id)}`),
+    syncSettings: () => get<Record<string, unknown>>('/v1/sync/settings'),
+    syncPutSettings: (changes: Record<string, unknown>) =>
+      put<void>('/v1/sync/settings', { changes }),
+    syncChatKeys: () => get<Record<string, string>>('/v1/sync/chat-keys'),
+    syncOptions: (options: { device_settings?: boolean; connect_skipped?: boolean }) =>
+      put<void>('/v1/sync/options', options),
+
+    /**
+     * Turns a relative media URL into one a browser element can load. With a width in CSS pixels
+     * the core sends a cached thumbnail of a photo (never larger than the original); leave it out
+     * for the full size, which the viewer and downloads need.
+     */
+    mediaUrl: (url: string, width?: number): string =>
+      /^(data|blob|https?):/.test(url)
+        ? url
+        : `${baseUrl}${withQuery(url, {
+            token: mediaToken ?? token,
+            ...(width ? { w: String(Math.ceil(width * (window.devicePixelRatio || 1))) } : {}),
+          })}`,
+    openStream: (handlers: StreamHandlers): StreamHandle =>
+      openReconnectingStream(
+        // The API token never goes into a URL: each connection gets a ticket that works once.
+        async (lastSeq) => {
+          const { ticket } = await post<{ ticket: string }>('/v1/stream/ticket')
+          return `${baseUrl.replace(/^http/, 'ws')}/v1/stream?ticket=${enc(ticket)}${
+            lastSeq ? `&since=${lastSeq}` : ''
+          }`
+        },
+        handlers,
+      ),
+  }
+}

@@ -1,0 +1,194 @@
+import type { ThemeMode } from '@shared/ipc'
+import type { SoundId } from './sound'
+
+export interface Snippet {
+  id: string
+  /** Typed after a slash in the composer. */
+  name: string
+  text: string
+}
+
+/** Choices for one conversation; anything absent follows the general setting. */
+export interface ChatPrefs {
+  incognito?: boolean
+  sound?: SoundId
+}
+
+export type TextSize = 'small' | 'normal' | 'large' | 'huge'
+export type MessageStyle = 'bubbles' | 'flat'
+export type BubbleWidth = 'narrow' | 'normal' | 'wide'
+export type CornerStyle = 'soft' | 'square'
+export type ChatBackground = 'none' | 'dots' | 'lines'
+export type FontChoice = 'inter' | 'system' | 'readable'
+export type LogoSize = 'small' | 'normal' | 'large'
+export type ClockFormat = 'system' | '12' | '24'
+export type PanelSide = 'right' | 'left'
+
+export interface Prefs {
+  theme: ThemeMode
+  textSize: TextSize
+  /** Density: tight rows and messages. */
+  compact: boolean
+  panelOpen: boolean
+
+  /** Look. Unknown or damaged values fall back in lib/appearance.ts. */
+  lightVariant: 'default' | 'warm'
+  darkVariant: 'default' | 'dim' | 'black'
+  /** A preset id or "#rrggbb". */
+  accent: string
+  messageStyle: MessageStyle
+  bubbleWidth: BubbleWidth
+  corners: CornerStyle
+  chatBackground: ChatBackground
+  font: FontChoice
+  showAvatars: boolean
+  logoSize: LogoSize
+  clock: ClockFormat
+  /** Width of the inbox in px. */
+  inboxWidth: number
+  panelSide: PanelSide
+
+  notifications: boolean
+  notificationPreview: boolean
+  sound: SoundId
+  /** Do not disturb until this time; -1 is until turned off. */
+  quietUntil: number
+
+  /** Read without telling the other side. */
+  hideReceipts: boolean
+  hideTyping: boolean
+  hideDeleted: boolean
+  chats: Record<string, ChatPrefs>
+
+  /** Seconds to take back a message before it goes out. */
+  undoSend: number
+  snippets: Snippet[]
+  hotkeys: Record<string, string>
+
+  aiUrl: string
+  aiModel: string
+  transcribeModel: string
+  language: string
+}
+
+const KEY = 'atrium.prefs'
+
+export const defaultPrefs: Prefs = {
+  theme: 'system',
+  textSize: 'normal',
+  compact: false,
+  panelOpen: true,
+  lightVariant: 'default',
+  darkVariant: 'default',
+  accent: 'indigo',
+  messageStyle: 'bubbles',
+  bubbleWidth: 'normal',
+  corners: 'soft',
+  chatBackground: 'none',
+  font: 'inter',
+  showAvatars: true,
+  logoSize: 'normal',
+  clock: 'system',
+  inboxWidth: 340,
+  panelSide: 'right',
+  notifications: true,
+  notificationPreview: true,
+  sound: 'soft',
+  quietUntil: 0,
+  hideReceipts: false,
+  hideTyping: false,
+  hideDeleted: false,
+  chats: {},
+  undoSend: 0,
+  snippets: [],
+  hotkeys: {},
+  aiUrl: 'https://api.openai.com/v1',
+  aiModel: 'gpt-4o-mini',
+  transcribeModel: 'whisper-1',
+  language: 'English',
+}
+
+export interface Privacy {
+  receipts: boolean
+  typing: boolean
+}
+
+/** What the other side may see in this conversation. */
+export function privacyOf(prefs: Prefs, key: string): Privacy {
+  const own = prefs.chats[key]?.incognito
+  if (own !== undefined) return { receipts: !own, typing: !own }
+  return { receipts: !prefs.hideReceipts, typing: !prefs.hideTyping }
+}
+
+export function isQuiet(prefs: Prefs, now: number): boolean {
+  return prefs.quietUntil === -1 || prefs.quietUntil > now
+}
+
+function read<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key)
+    return raw ? { ...fallback, ...(JSON.parse(raw) as Partial<T>) } : fallback
+  } catch {
+    return fallback
+  }
+}
+
+function write(key: string, value: unknown): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(value))
+  } catch {
+    // Storage may be unavailable; the value then lasts for this session only.
+  }
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/** Keeps a stored value only when it has the same kind as the default (damaged storage). */
+function sameKind(fallback: unknown, value: unknown): boolean {
+  if (Array.isArray(fallback)) return Array.isArray(value)
+  if (isObject(fallback)) return isObject(value)
+  return typeof fallback === typeof value
+}
+
+export function loadPrefs(): Prefs {
+  const stored = read<Record<string, unknown>>(KEY, {})
+  const prefs: Record<string, unknown> = { ...defaultPrefs }
+  for (const [name, fallback] of Object.entries(defaultPrefs)) {
+    if (sameKind(fallback, stored[name])) prefs[name] = stored[name]
+  }
+  return prefs as unknown as Prefs
+}
+export const savePrefs = (prefs: Prefs): void => write(KEY, prefs)
+
+/** Calls back when another window of the app changed the settings. */
+export function watchPrefs(onChange: (prefs: Prefs) => void): void {
+  window.addEventListener('storage', (event) => {
+    if (event.key === KEY) onChange(loadPrefs())
+  })
+}
+
+const DRAFTS = 'atrium.drafts'
+
+export interface Draft {
+  text: string
+  at: number
+}
+
+export function loadDrafts(): Record<string, Draft> {
+  const stored = read<Record<string, unknown>>(DRAFTS, {})
+  const drafts: Record<string, Draft> = {}
+  for (const [key, value] of Object.entries(stored)) {
+    if (isObject(value) && typeof value.text === 'string' && typeof value.at === 'number') {
+      drafts[key] = { text: value.text, at: value.at }
+    }
+  }
+  return drafts
+}
+
+let draftTimer: ReturnType<typeof setTimeout> | undefined
+
+export function saveDrafts(drafts: Record<string, Draft>): void {
+  clearTimeout(draftTimer)
+  draftTimer = setTimeout(() => write(DRAFTS, drafts), 300)
+}

@@ -1,0 +1,627 @@
+/*
+ * The look choices from Appearance, expressed on the attributes documented in tokens.css.
+ * Loaded after every other stylesheet so it can refine what they draw; it only uses their
+ * existing class names and never changes layout unless the user chose something.
+ */
+
+/* ---- Font ---- */
+:root[data-font='system'] {
+  --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --tracking-body: 0em;
+}
+
+:root[data-font='readable'] {
+  --tracking-body: 0.012em;
+}
+
+:root[data-font='readable'] body {
+  line-height: 1.5;
+  word-spacing: 0.04em;
+}
+
+/* ---- Corners ---- */
+:root {
+  --radius: var(--r-md);
+}
+
+:root[data-corners='square']
+  :where([class]):not(
+    .avatar,
+    .avatar-face,
+    .avatar-face img,
+    .status-dot,
+    .spinner,
+    .rec-dot,
+    .rail-warn,
+    .rail-dot,
+    .label-dot,
+    .timeline-loading,
+    .typing-dots i,
+    .voice-play,
+    .poll-mark,
+    .lightbox-nav,
+    .emoji-tones span,
+    .dlg-days button,
+    .switch,
+    [role='switch'],
+    .ap-dot,
+    .ap-range
+  ) {
+  border-radius: var(--r-sm);
+}
+
+:root[data-corners='square'] .msg:is(.me, .them) .bubble {
+  border-radius: var(--r-md);
+}
+
+/* ---- Message style: flat lines instead of bubbles ---- */
+:root[data-message-style='flat'] .msg.me {
+  justify-content: flex-start;
+}
+
+:root[data-message-style='flat'] .timeline:has(.msg-avatar) .msg.me {
+  padding-left: 36px;
+}
+
+:root[data-message-style='flat'] .msg-body,
+:root[data-message-style='flat'] .msg.me .msg-body {
+  align-items: flex-start;
+  max-width: min(100%, 760px);
+}
+
+:root[data-message-style='flat'] .msg.me .msg-content {
+  align-items: flex-start;
+}
+
+:root[data-message-style='flat'] .msg-sender {
+  margin-left: 0;
+}
+
+:root[data-message-style='flat'] .msg:is(.me, .them) .bubble {
+  position: relative;
+  padding: 1px 0;
+  border-radius: 0;
+  background: none;
+  color: var(--text);
+}
+
+:root[data-message-style='flat'] .msg.me .bubble::before {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: -8px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+  content: '';
+}
+
+:root[data-message-style='flat'] .msg.me .bubble a {
+  color: var(--link);
+}
+
+:root[data-message-style='flat'] .msg.me .edited {
+  color: var(--muted);
+}
+
+:root[data-message-style='flat'] .msg.me .bubble ::selection {
+  background: var(--selection);
+}
+
+:root[data-message-style='flat'] .msg.me .msg-time {
+  right: auto;
+  left: calc(100% + 10px);
+}
+
+:root[data-message-style='flat'] .msg.me .msg-actions {
+  right: auto;
+  left: 0;
+}
+
+/* ---- Bubble width ---- */
+:root[data-bubble-width='narrow'] {
+  --bubble-pct: 58%;
+  --bubble-px: 440px;
+}
+
+:root[data-bubble-width='wide'] {
+  --bubble-pct: 88%;
+  --bubble-px: 760px;
+}
+
+.msg-body {
+  max-width: min(var(--bubble-pct), var(--bubble-px));
+}
+
+/* ---- Density (message spacing) ---- */
+:root[data-density='compact'] .msg {
+  padding-block: 1px;
+}
+
+:root[data-density='compact'] .msg.first {
+  padding-top: 5px;
+}
+
+:root[data-density='compact'] .msg:is(.me, .them) .bubble {
+  padding-block: 5px;
+}
+
+:root[data-density='compact'] .timeline .separator {
+  padding-block: 12px 6px;
+}
+
+/* ---- Chat background: two quiet patterns made of gradients ---- */
+:root[data-chat-bg='dots'] {
+  --chat-pattern: radial-gradient(
+    circle at center,
+    color-mix(in srgb, var(--text) 11%, transparent) 1px,
+    transparent 1.6px
+  );
+  --chat-pattern-size: 22px 22px;
+}
+
+:root[data-chat-bg='lines'] {
+  --chat-pattern: repeating-linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--text) 5.5%, transparent) 0 1px,
+    transparent 1px 14px
+  );
+  --chat-pattern-size: auto;
+}
+
+.timeline-wrap,
+.ap-chat {
+  background-image: var(--chat-pattern);
+  background-size: var(--chat-pattern-size, auto);
+}
+
+/* ---- Avatars next to messages (the inbox always shows them) ---- */
+:root[data-avatars='off'] .msg-avatar {
+  display: none;
+}
+
+:root[data-avatars='off'] .timeline .msg.me {
+  padding-left: 40px;
+}
+
+/* ---- Layout: inbox width and panel side ---- */
+:root[data-inbox-width='custom'] .inbox {
+  width: min(var(--inbox-width), 38vw);
+}
+
+@media (min-width: 1181px) {
+  :root[data-panel-side='left'] .rail {
+    order: -4;
+  }
+
+  :root[data-panel-side='left'] .inbox {
+    order: -3;
+  }
+
+  :root[data-panel-side='left'] .panel,
+  :root[data-panel-side='left'] .side-panel {
+    order: -2;
+    border-right: 1px solid var(--border);
+    border-left: 0;
+  }
+}
+
+/* ===== The Appearance page ===== */
+.ap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  width: 100%;
+}
+
+/* Preview: the real classes, so it shows exactly what the app will look like */
+.ap-preview {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  min-height: 244px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--bg);
+  pointer-events: none;
+  user-select: none;
+}
+
+@media (min-height: 940px) {
+  .ap-preview-wrap {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    padding-block: var(--space-2) var(--space-3);
+    background: var(--bg);
+  }
+}
+
+.ap-list {
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-2);
+  border-right: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.ap-list .row {
+  padding: 8px 10px;
+}
+
+.ap-list .row-wrap {
+  position: relative;
+}
+
+.ap-chat {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding-block: var(--space-2) var(--space-3);
+}
+
+.ap-chat .msg,
+.ap-chat .separator {
+  padding-inline: var(--space-5);
+}
+
+.ap-chat .separator {
+  padding-block: 4px 6px;
+}
+
+.ap-chat .msg-body {
+  max-width: min(var(--bubble-pct), var(--bubble-px));
+}
+
+/* Pickers */
+.ap-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+  gap: var(--space-2);
+  width: 100%;
+}
+
+.ap-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 5px 5px 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  color: var(--soft);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  text-align: center;
+  transition:
+    border-color var(--dur-fast) var(--ease),
+    background-color var(--dur-fast) var(--ease);
+}
+
+.ap-tile:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.ap-tile[aria-checked='true'] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+  color: var(--text);
+}
+
+.ap-tile:focus-visible {
+  outline-offset: 2px;
+}
+
+/* A miniature app drawn in one palette's own colours */
+.ap-sw {
+  position: relative;
+  display: block;
+  height: 54px;
+  overflow: hidden;
+  border: 1px solid var(--sw-line);
+  border-radius: var(--r-md);
+  background: var(--sw-bg);
+}
+
+.ap-sw > i {
+  position: absolute;
+  display: block;
+  border-radius: 2px;
+}
+
+.ap-sw .sw-rail {
+  inset: 0 auto 0 0;
+  width: 20%;
+  border-radius: 0;
+  background: var(--sw-rail);
+}
+
+.ap-sw .sw-a,
+.ap-sw .sw-b {
+  left: 30%;
+  height: 7px;
+  border-radius: 4px;
+  background: var(--sw-bubble);
+}
+
+.ap-sw .sw-a {
+  top: 9px;
+  width: 38%;
+}
+
+.ap-sw .sw-b {
+  top: 20px;
+  width: 26%;
+}
+
+.ap-sw .sw-me {
+  right: 8%;
+  bottom: 8px;
+  width: 30%;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--sw-accent);
+}
+
+.ap-split {
+  position: relative;
+}
+
+.ap-split > .ap-sw:last-child {
+  position: absolute;
+  inset: 0;
+  clip-path: polygon(52% 0, 100% 0, 100% 100%, 40% 100%);
+}
+
+/* Accent colours */
+.ap-dots {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.ap-dot {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--r-pill);
+  background: var(--dot);
+  color: var(--on-dot);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 12%, transparent);
+  transition: scale var(--dur-fast) var(--ease);
+}
+
+.ap-dot:hover {
+  scale: 1.08;
+}
+
+.ap-dot[aria-checked='true'] {
+  outline: 2px solid var(--dot);
+  outline-offset: 3px;
+}
+
+.ap-dot:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+
+.ap-custom {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: var(--space-2);
+  padding-left: var(--space-3);
+  border-left: 1px solid var(--border);
+}
+
+.ap-custom input[type='color'] {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: conic-gradient(
+    #e11d48,
+    #ea580c,
+    #d97706,
+    #16a34a,
+    #0d9488,
+    #2563eb,
+    #4f46e5,
+    #e11d48
+  );
+  cursor: pointer;
+  appearance: none;
+}
+
+.ap-custom input[type='color']::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.ap-custom input[type='color']::-webkit-color-swatch {
+  border: 0;
+  border-radius: var(--r-pill);
+}
+
+.ap-custom input[type='color']:not([data-chosen='true'])::-webkit-color-swatch {
+  opacity: 0;
+}
+
+.ap-custom input[type='color'][data-chosen='true'] {
+  outline: 2px solid var(--link);
+  outline-offset: 3px;
+}
+
+.ap-custom .input {
+  width: 96px;
+  height: 30px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  text-transform: lowercase;
+}
+
+.ap-custom .input[aria-invalid='true'] {
+  border-color: var(--danger);
+}
+
+/* Cards that show a choice as a picture */
+.ap-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: var(--space-2);
+  width: 100%;
+}
+
+.ap-art {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 54px;
+  overflow: hidden;
+  border-radius: var(--r-md);
+  background: var(--field);
+}
+
+.ap-art .ap-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 100%;
+  padding-inline: 14px;
+}
+
+.ap-art .ln {
+  display: block;
+  width: 52%;
+  height: 9px;
+  border-radius: 5px;
+  background: var(--border-strong);
+}
+
+.ap-art .ln.mine {
+  width: 38%;
+  margin-left: auto;
+  background: var(--accent);
+}
+
+.ap-art.flat .ln {
+  width: 68%;
+  height: 4px;
+  border-radius: 1px;
+  background: var(--muted);
+  opacity: 0.55;
+}
+
+.ap-art.flat .ln.mine {
+  width: 42%;
+  margin-left: 0;
+  opacity: 1;
+  box-shadow: -6px 0 0 -1px var(--accent);
+}
+
+.ap-art.dots {
+  background-color: var(--field);
+  background-image: radial-gradient(
+    circle at center,
+    color-mix(in srgb, var(--text) 24%, transparent) 1px,
+    transparent 1.6px
+  );
+  background-size: 10px 10px;
+}
+
+.ap-art.lines {
+  background-image: repeating-linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--text) 16%, transparent) 0 1px,
+    transparent 1px 7px
+  );
+}
+
+.ap-art .corner {
+  width: 44px;
+  height: 30px;
+  border: 2px solid var(--muted);
+  border-right: 0;
+  border-bottom: 0;
+  border-top-left-radius: var(--cr, 0);
+}
+
+.ap-art.font {
+  font-size: 22px;
+  font-weight: var(--fw-medium);
+  color: var(--text);
+}
+
+.ap-more {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  align-self: flex-start;
+  padding: 6px 4px 6px 0;
+  color: var(--soft);
+  font-size: var(--fs-base);
+  font-weight: var(--fw-medium);
+}
+
+.ap-more:hover {
+  color: var(--text);
+}
+
+.ap-more svg {
+  transition: rotate var(--dur) var(--ease);
+}
+
+.ap-more[aria-expanded='true'] svg {
+  rotate: 90deg;
+}
+
+.ap-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+.ap-code {
+  display: flex;
+  gap: var(--space-2);
+  width: 100%;
+}
+
+.ap-code .input {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+}
+
+.ap-range {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+}
+
+.ap-range input {
+  flex: 1;
+  accent-color: var(--accent);
+}
+
+.ap-range output {
+  min-width: 52px;
+  color: var(--soft);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.ap-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding-top: var(--space-2);
+}

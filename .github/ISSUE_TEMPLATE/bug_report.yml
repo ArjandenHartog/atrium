@@ -1,0 +1,50 @@
+name: Bug report
+description: Something does not work as expected.
+labels: [bug, triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Please do not paste message content, phone numbers, tokens or cookies. Redact logs before attaching them.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Describe the problem and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Atrium version
+      description: Shown in Settings > About, or run `atriumd --version`.
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options: [Windows, macOS, Linux, Other]
+    validations:
+      required: true
+  - type: dropdown
+    id: network
+    attributes:
+      label: Network involved
+      multiple: true
+      options: [WhatsApp, Telegram, Signal, Instagram, Messenger, LinkedIn, Slack, Discord, Google Messages, X, None or all]
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs and diagnostics
+      description: Paste the relevant lines only, and redact anything private.
+      render: text

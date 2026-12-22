@@ -1,0 +1,42 @@
+import { contextBridge, ipcRenderer, webFrame, type IpcRendererEvent } from 'electron'
+import {
+  IPC,
+  type AtriumBridge,
+  type CoreStatus,
+  type LoginWindowParams,
+  type NotifyPayload,
+  type ThemeMode,
+} from '../shared/ipc'
+
+function subscribe<T>(channel: string, listener: (value: T) => void): () => void {
+  const handler = (_event: IpcRendererEvent, value: T): void => listener(value)
+  ipcRenderer.on(channel, handler)
+  return () => ipcRenderer.removeListener(channel, handler)
+}
+
+const bridge: AtriumBridge = {
+  platform: process.platform,
+  getAppVersion: () => ipcRenderer.invoke(IPC.getAppVersion),
+  getConnection: () => ipcRenderer.invoke(IPC.getConnection),
+  restartCore: () => ipcRenderer.invoke(IPC.restartCore),
+  onCoreStatus: (listener) => subscribe<CoreStatus>(IPC.coreStatus, listener),
+  openLoginWindow: (params: LoginWindowParams) => ipcRenderer.invoke(IPC.openLoginWindow, params),
+  setBadgeCount: (count: number) => ipcRenderer.send(IPC.setBadgeCount, count),
+  setTheme: (mode: ThemeMode) => ipcRenderer.send(IPC.setTheme, mode),
+  notify: (payload: NotifyPayload) => ipcRenderer.send(IPC.notify, payload),
+  onNotificationClick: (listener) => subscribe<string>(IPC.notificationClick, listener),
+  setZoom: (factor) => webFrame.setZoomFactor(factor),
+  openChatWindow: (key) => ipcRenderer.send(IPC.openChatWindow, key),
+  getDesktopSettings: () => ipcRenderer.invoke(IPC.getDesktopSettings),
+  setDesktopSettings: (patch) => ipcRenderer.invoke(IPC.setDesktopSettings, patch),
+  hasSecret: (name) => ipcRenderer.invoke(IPC.hasSecret, name),
+  setSecret: (name, value, address) => ipcRenderer.invoke(IPC.setSecret, name, value, address),
+  aiChat: (params) => ipcRenderer.invoke(IPC.aiChat, params),
+  aiTranscribe: (params) => ipcRenderer.invoke(IPC.aiTranscribe, params),
+  searchGifs: (query) => ipcRenderer.invoke(IPC.searchGifs, query),
+  downloadGif: (id) => ipcRenderer.invoke(IPC.downloadGif, id),
+  saveMedia: (files) => ipcRenderer.invoke(IPC.saveMedia, files),
+  checkForUpdate: () => ipcRenderer.invoke(IPC.checkForUpdate),
+}
+
+contextBridge.exposeInMainWorld('atrium', bridge)

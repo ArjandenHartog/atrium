@@ -1,0 +1,462 @@
+import { ArrowDown } from 'lucide-react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react'
+import { Virtualizer, type VirtualizerHandle } from 'virtua'
+import type { Message, Receipt } from '@/api/types'
+import { NetworkBadge, useNetwork } from '@/components/NetworkBadge'
+import { useNow } from '@/hooks/useNow'
+import type { Conversation } from '@/lib/merge'
+import { buildTimeline, findFirstUnreadId, type TimelineItem } from '@/lib/timeline'
+import { useStore } from '@/store'
+import { MessageRow } from './MessageRow'
+
+const NEAR_BOTTOM = 80
+const LOAD_OLDER_AT = 600
+
+interface Props {
+  conversation: Conversation
+  messages: Message[]
+  /** Several networks in one timeline: show where each stretch happened. */
+  merged: boolean
+}
+
+/** Per message of yours: the people in a group who have read up to it. */
+function useSeenBy(conversation: Conversation, messages: Message[]): Map<string, Receipt[]> {
+  const receipts = useStore((s) => s.receipts)
+  const groupIds = useMemo(
+    () => conversation.chats.filter((c) => c.kind !== 'dm').map((c) => c.id),
+    [conversation.chats],
+  )
+  const idsKey = groupIds.join(',')
+  useEffect(() => {
+    if (idsKey) useStore.getState().loadReceipts(idsKey.split(','))
+  }, [idsKey])
+
+  return useMemo(() => {
+    const seen = new Map<string, Receipt[]>()
+    for (const chatId of groupIds) {
+      const mine = messages.filter(
+        (m) =>
+          m.chat_id === chatId &&
+          m.sender.is_me &&
+          !m.deleted &&
+          m.status !== 'pending' &&
+          m.status !== 'failed',
+      )
+      if (mine.length === 0) continue
+      const ownIds = new Set(messages.filter((m) => m.sender.is_me).map((m) => m.sender.id))
+      for (const r of Object.values(receipts[chatId] ?? {})) {
+        if (!r.person_id || ownIds.has(r.person_id)) continue
+        const at = mine.findLast((m) => m.timestamp <= r.read_up_to)
+        if (!at) continue
+        seen.set(at.id, [...(seen.get(at.id) ?? []), r])
+      }
+    }
+    return seen
+  }, [groupIds, messages, receipts])
+}
+
+export function Timeline({ conversation, messages, merged }: Props) {
+  const { key } = conversation
+  const meta = useStore((s) => s.timelines[key])
+  const openedUnread = useStore((s) => s.openedUnread)
+  const highlightId = useStore((s) => s.highlightId)
+  const hideDeleted = useStore((s) => s.prefs.hideDeleted)
+  const typingName = useStore((s) => {
+    const id = conversation.chatIds.find((c) => s.typing[c])
+    return id ? s.typing[id]?.senderName : undefined
+  })
+  const now = useNow()
+  const day = new Date(now).toDateString()
+  const ready = meta?.status === 'ready'
+  const seenBy = useSeenBy(conversation, messages)
+
+  // The divider stays where it was when the conversation was opened.
+  const [divider, setDivider] = useState<{ id?: string; count: number } | null>(null)
+  if (ready && !divider && messages.length > 0) {
+    setDivider({ id: findFirstUnreadId(messages, openedUnread), count: openedUnread })
+  }
+
+  const items = useMemo(
+    () =>
+      buildTimeline(messages, {
+        now,
+        separateNetworks: merged && conversation.networks.length > 1,
+        groupChatIds: new Set(conversation.chats.filter((c) => c.kind !== 'dm').map((c) => c.id)),
+        firstUnreadId: divider?.id,
+        unreadCount: divider?.count,
+        hideDeleted,
+      }),
+    // Day labels only change at midnight, so `day` stands in for `now`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [messages, merged, conversation, divider, hideDeleted, day],
+  )
+
+  const last = messages.findLast((m) => !(hideDeleted && m.deleted))
+  const statusId = last?.sender.is_me && !last.deleted ? last.id : undefined
+
+  const scroller = useRef<HTMLDivElement>(null)
+  const list = useRef<VirtualizerHandle>(null)
+  const atBottom = useRef(true)
+  const lastTop = useRef(0)
+  /** When the reader last used wheel, keys, touch or the scrollbar. Only that lets go of the end. */
+  const lastInput = useRef(0)
+  const pointerHeld = useRef(false)
+  /** Short window after opening in which the start position is kept while rows are measured. */
+  const opening = useRef(false)
+  const [showJump, setShowJump] = useState(false)
+  const [newBelow, setNewBelow] = useState(0)
+
+  // virtua keeps the view steady when rows are added at the top, but must be told so.
+  const firstId = messages[0]?.id
+  const previousFirst = useRef<string | undefined>(undefined)
+  const previousLast = useRef<string | undefined>(undefined)
+  const prepended =
+    previousFirst.current !== undefined &&
+    firstId !== previousFirst.current &&
+    messages.some((m) => m.id === previousFirst.current)
+
+  const toBottom = useCallback((smooth = false) => {
+    const el = scroller.current
+    if (!el) return
+    atBottom.current = true
+    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' })
+  }, [])
+
+  const lastId = last?.client_txn_id ?? last?.id
+  const lastIsMe = last?.sender.is_me ?? false
+  useLayoutEffect(() => {
+    const isNew = previousLast.current !== undefined && lastId !== previousLast.current
+    previousFirst.current = firstId
+    previousLast.current = lastId
+    if (isNew && lastIsMe) atBottom.current = true
+    else if (isNew && !atBottom.current) setNewBelow((n) => n + 1)
+    if (atBottom.current) toBottom()
+  }, [items, firstId, lastId, lastIsMe, toBottom, typingName])
+
+  // Where to start: at the end when the unread part fits in the window, otherwise with the
+  // divider near the top. Rows, images and fonts settle after the first paint, so the choice
+  // is repeated for a moment (until the reader scrolls) instead of made once.
+  const dividerIndexRef = useRef(-1)
+  dividerIndexRef.current = divider?.count ? items.findIndex((i) => i.type === 'unread') : -1
+  const unreadCount = divider?.count ?? 0
+  const place = useCallback(() => {
+    const handle = list.current
+    if (!handle || !opening.current) return
+    const index = dividerIndexRef.current
+    if (index >= 0 && handle.scrollSize - handle.getItemOffset(index) > handle.viewportSize - 24) {
+      atBottom.current = false
+      handle.scrollToIndex(index, { align: 'start', offset: -56 })
+      setShowJump(true)
+      setNewBelow(unreadRef.current)
+    } else {
+      toBottom()
+    }
+  }, [toBottom])
+  const unreadRef = useRef(0)
+  unreadRef.current = unreadCount
+  const hasContent = ready && messages.length > 0
+
+  // The list measures its window through a ResizeObserver. When that first report is lost
+  // (it has happened under load) the list thinks the window has no height and draws nothing.
+  // Starting it again fixes that, so a conversation never stays empty.
+  const [epoch, setEpoch] = useState(0)
+  const restarts = useRef(0)
+  useEffect(() => {
+    if (!hasContent) return
+    const check = (): void => {
+      const el = scroller.current
+      const handle = list.current
+      if (
+        el &&
+        handle &&
+        document.visibilityState === 'visible' &&
+        el.clientHeight > 0 &&
+        handle.viewportSize === 0 &&
+        restarts.current < 8
+      ) {
+        restarts.current += 1
+        setEpoch((e) => e + 1)
+      }
+    }
+    // Each start waits a little longer for its first report than the one before.
+    const timer = setTimeout(check, 150 + restarts.current * 150)
+    document.addEventListener('visibilitychange', check)
+    return () => {
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', check)
+    }
+  }, [hasContent, epoch])
+  useEffect(() => {
+    if (!hasContent) return
+    opening.current = true
+    lastInput.current = 0
+    const timers = [0, 60, 160, 400, 900].map((ms) => setTimeout(place, ms))
+    const end = setTimeout(() => (opening.current = false), 1400)
+    void document.fonts?.ready.then(place)
+    place()
+    return () => {
+      timers.forEach(clearTimeout)
+      clearTimeout(end)
+      opening.current = false
+    }
+  }, [hasContent, place])
+
+  // Rows are measured after the first paint and the composer can grow; keep the end in view.
+  const onResize = useCallback(() => {
+    if (opening.current) place()
+    else if (atBottom.current) toBottom()
+  }, [toBottom, place])
+
+  const readerMoved = useCallback(() => {
+    lastInput.current = Date.now()
+    opening.current = false
+  }, [])
+  useEffect(() => {
+    const up = (): void => {
+      pointerHeld.current = false
+    }
+    window.addEventListener('pointerup', up)
+    return () => window.removeEventListener('pointerup', up)
+  }, [])
+
+  const maybeLoadOlder = useCallback(() => {
+    const el = scroller.current
+    if (el && el.scrollTop < LOAD_OLDER_AT) void useStore.getState().loadOlder(key)
+  }, [key])
+
+  const onScroll = (): void => {
+    const el = scroller.current
+    if (!el) return
+    const near = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM
+    // Rows growing or being measured also move the scroll position; only the reader lets go.
+    const movedUp = el.scrollTop < lastTop.current - 1
+    lastTop.current = el.scrollTop
+    const byReader = pointerHeld.current || Date.now() - lastInput.current < 500
+    if (near) atBottom.current = true
+    else if (movedUp && byReader) atBottom.current = false
+    setShowJump(!atBottom.current)
+    if (near) setNewBelow(0)
+    maybeLoadOlder()
+  }
+
+  // A first page that does not fill the window never scrolls, so check after each load too.
+  const canLoadMore = ready && meta.hasMore && !meta.loadingMore
+  useEffect(() => {
+    if (!canLoadMore) return
+    const frame = requestAnimationFrame(maybeLoadOlder)
+    return () => cancelAnimationFrame(frame)
+  }, [canLoadMore, items.length, maybeLoadOlder])
+
+  useEffect(() => {
+    if (!highlightId) return
+    const index = items.findIndex((i) => i.type === 'message' && i.message.id === highlightId)
+    if (index < 0) return
+    atBottom.current = false
+    setShowJump(true)
+    // Twice: the second pass corrects for rows that were only estimated during the first.
+    list.current?.scrollToIndex(index, { align: 'center' })
+    const again = setTimeout(() => list.current?.scrollToIndex(index, { align: 'center' }), 60)
+    const done = setTimeout(() => useStore.getState().clearHighlight(), 2200)
+    return () => {
+      clearTimeout(again)
+      clearTimeout(done)
+    }
+  }, [highlightId, items])
+
+  // Screen readers hear new messages without the whole list being a live region.
+  const [heard, setHeard] = useState('')
+  const lastHeard = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (
+      lastHeard.current !== undefined &&
+      lastId !== lastHeard.current &&
+      last &&
+      !last.sender.is_me
+    ) {
+      setHeard(`${last.sender.name}: ${last.text || 'sent an attachment'}`)
+    }
+    lastHeard.current = lastId
+  }, [lastId, last])
+
+  // Arrow keys walk through the messages; Enter on one opens its menu.
+  const onKeyDown = (event: ReactKeyboardEvent): void => {
+    if (['ArrowUp', 'PageUp', 'Home', 'ArrowDown', 'PageDown', 'End', ' '].includes(event.key)) {
+      readerMoved()
+    }
+    if (event.defaultPrevented || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return
+    const target = event.target as HTMLElement
+    const onRow = target.classList.contains('msg')
+    if (target !== scroller.current && !onRow) return
+    const rows = [...(scroller.current?.querySelectorAll<HTMLElement>('.msg') ?? [])]
+    if (rows.length === 0) return
+    event.preventDefault()
+    const at = onRow ? rows.indexOf(target) : -1
+    const step = event.key === 'ArrowDown' ? 1 : -1
+    const next = at < 0 ? (step === 1 ? rows[0] : rows.at(-1)) : rows[at + step]
+    next?.focus({ preventScroll: false })
+  }
+
+  if (messages.length === 0) {
+    return (
+      <div className="timeline empty">
+        {meta?.status === 'error' ? (
+          <>
+            <h2>Could not load messages</h2>
+            <p>Check that Atrium is running, then try again.</p>
+            <button className="btn" onClick={() => void useStore.getState().loadTimeline(key)}>
+              Try again
+            </button>
+          </>
+        ) : ready ? (
+          <p>No messages yet. Say hello.</p>
+        ) : (
+          <span className="spinner" role="status" aria-label="Loading messages" />
+        )}
+      </div>
+    )
+  }
+
+  return (
+    <div className="timeline-wrap">
+      {meta?.loadingMore && (
+        <span className="timeline-loading">
+          <span className="spinner" role="status" aria-label="Loading older messages" />
+        </span>
+      )}
+      <div
+        className="timeline scroll"
+        ref={scroller}
+        onScroll={onScroll}
+        onWheel={readerMoved}
+        onTouchMove={readerMoved}
+        onPointerDown={() => {
+          pointerHeld.current = true
+          readerMoved()
+        }}
+        onKeyDown={onKeyDown}
+        tabIndex={0}
+        role="region"
+        aria-label="Messages"
+      >
+        <div className="timeline-spacer" />
+        {ready && !meta.hasMore && (
+          <div className="separator notice timeline-start">
+            This is the start of the conversation
+          </div>
+        )}
+        {
+          <Virtualizer
+            key={epoch}
+            ref={list}
+            scrollRef={scroller}
+            shift={prepended}
+            bufferSize={600}
+            onResize={onResize}
+          >
+            {items.map((item) => (
+              <Item
+                key={item.id}
+                item={item}
+                highlighted={item.type === 'message' && item.message.id === highlightId}
+                dm={conversation.kind === 'dm'}
+                showStatus={item.type === 'message' && item.message.id === statusId}
+                seenBy={item.type === 'message' ? seenBy.get(item.message.id) : undefined}
+              />
+            ))}
+          </Virtualizer>
+        }
+        <div className="timeline-foot" aria-live="polite">
+          {typingName && (
+            <span className="typing">
+              <span className="typing-dots" aria-hidden="true">
+                <i />
+                <i />
+                <i />
+              </span>
+              {typingName} is typing
+            </span>
+          )}
+        </div>
+      </div>
+      <div className="sr-only" role="status" aria-live="polite">
+        {heard}
+      </div>
+      {showJump && (
+        <button
+          type="button"
+          className="jump"
+          aria-label={
+            newBelow > 0
+              ? `Jump to the latest message, ${newBelow} new`
+              : 'Jump to the latest message'
+          }
+          onClick={() => toBottom(true)}
+        >
+          <ArrowDown size={16} />
+          {newBelow > 0 && <span>{newBelow} new</span>}
+        </button>
+      )}
+    </div>
+  )
+}
+
+interface ItemProps {
+  item: TimelineItem
+  highlighted: boolean
+  dm: boolean
+  showStatus: boolean
+  seenBy?: Receipt[]
+}
+
+function Item({ item, highlighted, dm, showStatus, seenBy }: ItemProps) {
+  switch (item.type) {
+    case 'day':
+      return <div className="separator">{item.label}</div>
+    case 'network':
+      return (
+        <NetworkSeparator network={item.network} dayLabel={item.newDay ? item.dayLabel : null} />
+      )
+    case 'unread':
+      return (
+        <div className="separator new">
+          <span>{item.count === 1 ? '1 new message' : `${item.count} new messages`}</span>
+        </div>
+      )
+    case 'notice':
+      return <div className="separator notice">{item.message.text}</div>
+    case 'message':
+      return (
+        <MessageRow
+          message={item.message}
+          firstInGroup={item.firstInGroup}
+          lastInGroup={item.lastInGroup}
+          timeBelow={item.timeBelow}
+          showSender={item.showSender}
+          reserveAvatar={!dm}
+          highlighted={highlighted}
+          showStatus={showStatus}
+          seenBy={seenBy}
+        />
+      )
+  }
+}
+
+function NetworkSeparator({ network, dayLabel }: { network: string; dayLabel: string | null }) {
+  const { name } = useNetwork(network)
+  const day = dayLabel && /^(Today|Yesterday)$/.test(dayLabel) ? dayLabel.toLowerCase() : dayLabel
+  return (
+    <div className="separator net">
+      <NetworkBadge id={network} size={14} />
+      {name}
+      {day ? ` · ${day}` : ''}
+    </div>
+  )
+}

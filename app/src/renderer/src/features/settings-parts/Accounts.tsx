@@ -1,0 +1,180 @@
+import { Pencil, Plus } from 'lucide-react'
+import { useMemo, useState, type FormEvent } from 'react'
+import type { Account } from '@/api/types'
+import { getClient } from '@/api/session'
+import { Avatar } from '@/components/Avatar'
+import { useNetwork } from '@/components/NetworkBadge'
+import { useNow } from '@/hooks/useNow'
+import { accountLevel, accountStatusText } from '@/lib/health'
+import { useStore } from '@/store'
+import { Group, Problem } from './kit'
+
+export function AccountsSettings() {
+  const accounts = useStore((s) => s.accounts)
+  const list = useMemo(
+    () => Object.values(accounts).sort((a, b) => a.network.localeCompare(b.network)),
+    [accounts],
+  )
+  return (
+    <>
+      <Group>
+        {list.length === 0 ? (
+          <div className="srow stacked">
+            <div className="srow-text">
+              <b>No accounts yet</b>
+              <span>Connect WhatsApp, Telegram and more. Your chats stay on this computer.</span>
+            </div>
+          </div>
+        ) : (
+          list.map((a) => <AccountRow key={a.id} account={a} />)
+        )}
+      </Group>
+      <button
+        className="btn"
+        type="button"
+        id="s-add-account"
+        onClick={() => useStore.getState().setView('add-account')}
+      >
+        <Plus size={15} /> Add account
+      </button>
+    </>
+  )
+}
+
+function AccountRow({ account }: { account: Account }) {
+  const { name } = useNetwork(account.network)
+  const now = useNow()
+  const chatCount = useStore((s) => {
+    let n = 0
+    for (const c of Object.values(s.chats)) if (c.account_id === account.id) n += 1
+    return n
+  })
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const level = accountLevel(account)
+  const signedOut = account.state === 'bad_credentials' || account.state === 'logged_out'
+  const title = account.custom_name || account.display_name || account.handle || name
+  const [renaming, setRenaming] = useState(false)
+  const [draft, setDraft] = useState('')
+
+  const saveName = async (event: FormEvent): Promise<void> => {
+    event.preventDefault()
+    setBusy(true)
+    setError(null)
+    try {
+      const next = await getClient().renameAccount(account.id, draft.trim())
+      useStore.setState((s) => ({ accounts: { ...s.accounts, [next.id]: next } }))
+      setRenaming(false)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not save the name. Try again.')
+    }
+    setBusy(false)
+  }
+
+  const reconnect = async (): Promise<void> => {
+    setBusy(true)
+    setError(null)
+    try {
+      await useStore.getState().reconnectAccount(account.id)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not reconnect. Try again.')
+    }
+    setBusy(false)
+  }
+
+  return (
+    <div className="srow account">
+      <Avatar
+        name={title}
+        seed={account.id}
+        url={account.avatar_url}
+        size={40}
+        networks={[account.network]}
+      />
+      <div className="srow-text">
+        {renaming ? (
+          <form className="account-rename" onSubmit={(e) => void saveName(e)}>
+            <input
+              className="input"
+              autoFocus
+              value={draft}
+              maxLength={40}
+              placeholder={account.display_name || name}
+              aria-label="Account name"
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => e.key === 'Escape' && setRenaming(false)}
+            />
+            <button type="submit" className="btn primary" disabled={busy}>
+              Save
+            </button>
+            <button type="button" className="btn" onClick={() => setRenaming(false)}>
+              Cancel
+            </button>
+          </form>
+        ) : (
+          <b className="truncate">
+            <bdi>{title}</bdi>
+          </b>
+        )}
+        <span className="truncate">
+          {name}
+          {account.custom_name && account.display_name ? ` · ${account.display_name}` : ''}
+          {account.handle && account.handle !== title ? ` · ${account.handle}` : ''}
+          {chatCount > 0 ? ` · ${chatCount} ${chatCount === 1 ? 'chat' : 'chats'}` : ''}
+        </span>
+        <span>
+          <span className={`status-dot ${level}`} /> {accountStatusText(account, name, now)}
+        </span>
+        {level === 'warn' && account.state_message && <span>{account.state_message}</span>}
+        {error && <Problem text={error} />}
+      </div>
+      <div className="srow-actions">
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label="Rename account"
+          title="Rename"
+          onClick={() => {
+            setDraft(account.custom_name ?? '')
+            setRenaming(true)
+          }}
+        >
+          <Pencil size={14} aria-hidden="true" />
+        </button>
+        {level === 'warn' &&
+          (signedOut ? (
+            <button
+              type="button"
+              className="btn"
+              onClick={() => useStore.getState().setView('add-account')}
+            >
+              Sign in again
+            </button>
+          ) : (
+            <button type="button" className="btn" disabled={busy} onClick={() => void reconnect()}>
+              {busy ? 'Connecting…' : 'Reconnect'}
+            </button>
+          ))}
+        <button
+          type="button"
+          className="btn"
+          onClick={() =>
+            useStore.getState().openDialog({
+              type: 'confirm',
+              title: `Remove this ${name} account?`,
+              text: `Atrium signs out and deletes this account’s chats from this computer. Your messages stay on ${name} itself.`,
+              action: 'Remove account',
+              danger: true,
+              run: async () => {
+                await useStore.getState().removeAccount(account.id)
+                useStore.getState().showToast(`Removed ${title}`)
+              },
+            })
+          }
+        >
+          Remove
+        </button>
+      </div>
+    </div>
+  )
+}

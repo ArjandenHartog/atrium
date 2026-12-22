@@ -1,0 +1,330 @@
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+
+	"github.com/IAMichan/atrium/core/internal/sync"
+)
+
+// syncRoutes registers the account and sync API. Passwords only travel on
+// this loopback connection; the core never stores one.
+func (s *Server) syncRoutes(route func(string, handlerFunc)) {
+	if s.Sync == nil {
+		return
+	}
+	route("GET /v1/sync/status", s.syncStatus)
+	route("POST /v1/sync/now", s.syncNow)
+	route("POST /v1/sync/warning/accept", s.syncAcceptWarning)
+	route("POST /v1/sync/signup", s.syncSignUp)
+	route("POST /v1/sync/signin", s.syncSignIn)
+	route("POST /v1/sync/relogin", s.syncRelogin)
+	route("POST /v1/sync/signout", s.syncSignOut)
+	route("POST /v1/sync/recover", s.syncRecover)
+	route("POST /v1/sync/start-over/request", s.syncStartOverRequest)
+	route("POST /v1/sync/start-over/confirm", s.syncStartOverConfirm)
+	route("POST /v1/sync/password", s.syncPassword)
+	route("POST /v1/sync/recovery-key", s.syncNewRecoveryKey)
+	route("POST /v1/sync/recovery-key/confirm", s.syncConfirmRecoveryKey)
+	route("DELETE /v1/sync/account", s.syncDeleteAccount)
+	route("GET /v1/sync/devices", s.syncDevices)
+	route("DELETE /v1/sync/devices/{id}", s.syncRevokeDevice)
+	route("POST /v1/sync/devices/{id}/revoke", s.syncRevokeDeviceKey)
+	route("POST /v1/sync/rekey", s.syncRekey)
+	route("POST /v1/sync/pair", s.syncPairStart)
+	route("GET /v1/sync/pair", s.syncPairStatus)
+	route("GET /v1/sync/approvals", s.syncApprovals)
+	route("POST /v1/sync/approvals/{id}/approve", s.syncApprove)
+	route("DELETE /v1/sync/approvals/{id}", s.syncDeny)
+	route("GET /v1/sync/chat-keys", s.syncChatKeys)
+	route("GET /v1/sync/settings", s.syncGetSettings)
+	route("PUT /v1/sync/settings", s.syncPutSettings)
+	route("PUT /v1/sync/options", s.syncOptions)
+}
+
+// syncErr turns what went wrong into something the app can show.
+func syncErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	var ae *sync.APIError
+	switch {
+	case errors.As(err, &ae):
+		return &apiError{http.StatusUnprocessableEntity, "sync_" + ae.Code, ae.Message}
+	case errors.Is(err, sync.ErrInsecure):
+		return &apiError{http.StatusBadRequest, "insecure", err.Error()}
+	case err.Error() == "Cannot reach the sync server":
+		return &apiError{http.StatusServiceUnavailable, "offline", "Cannot reach the sync server. Check the address and your connection."}
+	}
+	return badRequest(sentence(err.Error()))
+}
+
+func (s *Server) syncStatus(_ http.ResponseWriter, r *http.Request) (any, error) {
+	return s.Sync.Status(r.Context()), nil
+}
+
+func (s *Server) syncNow(_ http.ResponseWriter, r *http.Request) (any, error) {
+	if err := s.Sync.SyncNow(r.Context()); err != nil {
+		return s.Sync.Status(r.Context()), nil // the status says what is wrong
+	}
+	return s.Sync.Status(r.Context()), nil
+}
+
+func (s *Server) syncAcceptWarning(_ http.ResponseWriter, r *http.Request) (any, error) {
+	s.Sync.AcceptWarning()
+	return s.Sync.Status(r.Context()), nil
+}
+
+type syncLogin struct {
+	Server     string `json:"server"`
+	User       string `json:"user"`
+	Password   string `json:"password"`
+	Invite     string `json:"invite"`
+	DeviceName string `json:"device_name"`
+}
+
+func (s *Server) syncSignUp(w http.ResponseWriter, r *http.Request) (any, error) {
+	var in syncLogin
+	if err := decode(w, r, &in); err != nil {
+		return nil, err
+	}
+	key, err := s.Sync.SignUp(r.Context(), in.Server, in.User, in.Password, in.Invite, in.DeviceName)
+	if err != nil {
+		return nil, syncErr(err)
+	}
+	return map[string]string{"recovery_key": key}, nil
+}
+
+func (s *Server) syncSignIn(w http.ResponseWriter, r *http.Request) (any, error) {
+	var in syncLogin
+	if err := decode(w, r, &in); err != nil {
+		return nil, err
+	}
+	if err := s.Sync.SignIn(r.Context(), in.Server, in.User, in.Password, in.DeviceName); err != nil {
+		return nil, syncErr(err)
+	}
+	return s.Sync.Status(r.Context()), nil
+}
+
+func (s *Server) syncRelogin(w http.ResponseWriter, r *http.Request) (any, error) {
+	var in syncLogin
+	if err := decode(w, r, &in); err != nil {
+		return nil, err
+	}
+	if err := s.Sync.Relogin(r.Context(), in.Password); err != nil {
+		return nil, syncErr(err)
+	}
+	return s.Sync.Status(r.Context()), nil
+}
+
+// syncSignOut keeps networks and messages unless remove_local is set. That
+// choice is the person's, made in a clear dialog; it is never the default.
+func (s *Server) syncSignOut(w http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct {
+		RemoveLocal bool `json:"remove_local"`
+	}
+	if err := decode(w, r, &in); err != nil {
+		return nil, err
+	}
+	if err := s.Sync.SignOut(r.Context()); err != nil {
+		return nil, syncErr(err)
+	}
+	if in.RemoveLocal {
+		accounts, err := s.Store.ListAccounts(r.Context())
+		if err != nil {
+			return nil, err
+		}
+		for _, a := range accounts {
+			if err = s.Backend.Logout(r.Context(), a.ID); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return s.Sync.Status(r.Context()), nil
+}
+
+func (s *Server) syncRecover(w http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct {
+		syncLogin
+		RecoveryKey string `json:"recovery_key"`
+	}
+	if err := decode(w, r, &in); err != nil {
+		return nil, err
+	}
+	key, err := s.Sync.RecoverWithKey(r.Context(), in.Server, in.User, in.RecoveryKey, in.Password, in.DeviceName)
+	if err != nil {
+		return nil, syncErr(err)
+	}
+	return map[string]string{"recovery_key": key}, nil
+}
+
+func (s *Server) syncStartOverRequest(w http.ResponseWriter, r *http.Request) (any, error) {
+	var in syncLogin
+	if err := decode(w, r, &in); err != nil {
+		return nil, err
+	}
+	wait, err := s.Sync.RequestStartOver(r.Context(), in.Server, in.User)
+	return map[string]int64{"wait_ms": wait}, syncErr(err)
+}
+
+func (s *Server) syncStartOverConfirm(w http.ResponseWriter, r *http.Request) (any, error) {
+	var in syncLogin
+	if err := decode(w, r, &in); err != nil {
+		return nil, err
+	}
+	return nil, syncErr(s.Sync.ConfirmStartOver(r.Context(), in.Server, in.User))
+}
+
+func (s *Server) syncPassword(w http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct {
+		OldPassword  string `json:"old_password"`
+		NewPassword  string `json:"new_password"`
+		RevokeOthers bool   `json:"revoke_others"`
+		Rotate       bool   `json:"rotate"`
+	}
+	if err := decode(w, r, &in); err != nil {
+		return nil, err
+	}
+	key, err := s.Sync.ChangePassword(r.Context(), in.OldPassword, in.NewPassword, in.RevokeOthers, in.Rotate)
+	if err != nil {
+		return nil, syncErr(err)
+	}
+	return map[string]string{"recovery_key": key}, nil
+}
+
+func (s *Server) syncNewRecoveryKey(w http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct {
+		Password string `json:"password"`
+	}
+	if err := decode(w, r, &in); err != nil {
+		return nil, err
+	}
+	key, err := s.Sync.NewRecoveryKey(r.Context(), in.Password)
+	if err != nil {
+		return nil, syncErr(err)
+	}
+	return map[string]string{"recovery_key": key}, nil
+}
+
+func (s *Server) syncConfirmRecoveryKey(_ http.ResponseWriter, r *http.Request) (any, error) {
+	return nil, syncErr(s.Sync.ConfirmRecoveryKey(r.Context()))
+}
+
+func (s *Server) syncDeleteAccount(_ http.ResponseWriter, r *http.Request) (any, error) {
+	return nil, syncErr(s.Sync.DeleteAccount(r.Context()))
+}
+
+func (s *Server) syncDevices(_ http.ResponseWriter, r *http.Request) (any, error) {
+	list, err := s.Sync.Devices(r.Context())
+	return list, syncErr(err)
+}
+
+func (s *Server) syncRevokeDevice(_ http.ResponseWriter, r *http.Request) (any, error) {
+	_, err := s.Sync.RevokeDevice(r.Context(), r.PathValue("id"), "")
+	return nil, syncErr(err)
+}
+
+// syncRevokeDeviceKey signs a device out and replaces the data key, which needs the password.
+func (s *Server) syncRevokeDeviceKey(w http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct {
+		Password string `json:"password"`
+	}
+	if err := decode(w, r, &in); err != nil {
+		return nil, err
+	}
+	key, err := s.Sync.RevokeDevice(r.Context(), r.PathValue("id"), in.Password)
+	if err != nil {
+		return nil, syncErr(err)
+	}
+	return map[string]string{"recovery_key": key}, nil
+}
+
+// syncRekey replaces the data key and the recovery key.
+func (s *Server) syncRekey(w http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct {
+		Password string `json:"password"`
+	}
+	if err := decode(w, r, &in); err != nil {
+		return nil, err
+	}
+	key, err := s.Sync.RotateKey(r.Context(), in.Password)
+	if err != nil {
+		return nil, syncErr(err)
+	}
+	return map[string]string{"recovery_key": key}, nil
+}
+
+func (s *Server) syncPairStart(w http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct {
+		Server string `json:"server"`
+		User   string `json:"user"`
+		Label  string `json:"label"`
+	}
+	if err := decode(w, r, &in); err != nil {
+		return nil, err
+	}
+	return nil, syncErr(s.Sync.PairStart(r.Context(), in.Server, in.User, in.Label))
+}
+
+func (s *Server) syncPairStatus(_ http.ResponseWriter, r *http.Request) (any, error) {
+	st, err := s.Sync.PairStatus(r.Context())
+	return st, syncErr(err)
+}
+
+func (s *Server) syncApprovals(_ http.ResponseWriter, r *http.Request) (any, error) {
+	list, err := s.Sync.Approvals(r.Context())
+	return list, syncErr(err)
+}
+
+func (s *Server) syncApprove(w http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct {
+		Code string `json:"code"`
+	}
+	if err := decode(w, r, &in); err != nil {
+		return nil, err
+	}
+	return nil, syncErr(s.Sync.Approve(r.Context(), r.PathValue("id"), in.Code))
+}
+
+func (s *Server) syncDeny(_ http.ResponseWriter, r *http.Request) (any, error) {
+	return nil, syncErr(s.Sync.Deny(r.Context(), r.PathValue("id")))
+}
+
+func (s *Server) syncGetSettings(http.ResponseWriter, *http.Request) (any, error) {
+	return s.Sync.Settings()
+}
+
+func (s *Server) syncPutSettings(w http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct {
+		Changes map[string]json.RawMessage `json:"changes"`
+	}
+	if err := decode(w, r, &in); err != nil {
+		return nil, err
+	}
+	return nil, syncErr(s.Sync.PutSettings(in.Changes))
+}
+
+func (s *Server) syncOptions(w http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct {
+		DeviceSettings *bool `json:"device_settings"`
+		ConnectSkipped *bool `json:"connect_skipped"`
+	}
+	if err := decode(w, r, &in); err != nil {
+		return nil, err
+	}
+	if in.DeviceSettings != nil {
+		if err := s.Sync.SetDeviceSettings(*in.DeviceSettings); err != nil {
+			return nil, err
+		}
+	}
+	if in.ConnectSkipped != nil {
+		s.Sync.SetConnectSkipped(*in.ConnectSkipped)
+	}
+	return s.Sync.Status(r.Context()), nil
+}
+
+func (s *Server) syncChatKeys(_ http.ResponseWriter, r *http.Request) (any, error) {
+	keys, err := s.Sync.ChatKeys(r.Context())
+	return keys, syncErr(err)
+}

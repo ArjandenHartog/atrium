@@ -1,0 +1,135 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"mime"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/IAMichan/atrium/core/internal/events"
+	"github.com/IAMichan/atrium/core/internal/media"
+	"github.com/IAMichan/atrium/core/internal/model"
+)
+
+const pingInterval = 25 * time.Second
+
+// stream sends every store change over a WebSocket. After a reconnect with
+// ?since=N the missed events are replayed when they are still buffered;
+// hello.resync tells the client to reload instead.
+func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+		InsecureSkipVerify: true, // guard already checked the Origin
+	})
+	if err != nil {
+		return
+	}
+	defer func() { _ = conn.CloseNow() }()
+	since, _ := strconv.ParseUint(r.URL.Query().Get("since"), 10, 64)
+	backlog, ok, ch, cancel := s.Hub.Subscribe(since)
+	defer cancel()
+	ctx := conn.CloseRead(r.Context())
+
+	hello := events.Event{Seq: s.Hub.Seq(), Type: "hello", Data: map[string]any{"seq": s.Hub.Seq(), "resync": !ok}}
+	if send(ctx, conn, hello) != nil {
+		return
+	}
+	for _, evt := range backlog {
+		if send(ctx, conn, evt) != nil {
+			return
+		}
+	}
+	ping := time.NewTicker(pingInterval)
+	defer ping.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case evt, open := <-ch:
+			if !open {
+				// We fell too far behind; the client reconnects and resyncs.
+				_ = conn.Close(websocket.StatusTryAgainLater, "too slow")
+				return
+			}
+			if send(ctx, conn, evt) != nil {
+				return
+			}
+		case <-ping.C:
+			pctx, stop := context.WithTimeout(ctx, 10*time.Second)
+			err := conn.Ping(pctx)
+			stop()
+			if err != nil {
+				return
+			}
+		}
+	}
+}
+
+func send(ctx context.Context, conn *websocket.Conn, evt events.Event) error {
+	raw, err := json.Marshal(evt)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return conn.Write(ctx, websocket.MessageText, raw)
+}
+
+// inlineSafe lists media the app shows directly. Anything else, SVG and HTML
+// in particular, is only offered as a download: it comes from strangers.
+func inlineSafe(mimeType string) bool {
+	switch mimeType {
+	case "image/jpeg", "image/png", "image/gif", "image/webp", "image/avif", "image/bmp":
+		return true
+	}
+	return strings.HasPrefix(mimeType, "video/") || strings.HasPrefix(mimeType, "audio/")
+}
+
+func (s *Server) serveMedia(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	meta, err := s.Store.GetMediaMeta(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "not_found", "Not found")
+		return
+	}
+	base, _, _ := mime.ParseMediaType(meta.Mime)
+	// ?w=N asks for a thumbnail of a photo: made once, cached on disk. Anything
+	// that cannot be thumbnailed gets the original.
+	var f *os.File
+	var thumbType string
+	etag := `"` + id + `"`
+	if want, _ := strconv.Atoi(r.URL.Query().Get("w")); want > 0 && (base == "image/jpeg" || base == "image/png") {
+		if p, ct, terr := s.Media.Thumb(id, want); terr == nil {
+			if tf, oerr := os.Open(p); oerr == nil { // #nosec G304 -- path built by the media store
+				f, thumbType = tf, ct
+				etag = `"` + id + "-" + strconv.Itoa(media.ThumbWidth(want)) + `"`
+			}
+		}
+	}
+	if f == nil {
+		var err error
+		if f, err = s.Media.Open(id); err != nil {
+			writeError(w, http.StatusNotFound, "not_found", "Not found")
+			return
+		}
+	}
+	defer f.Close()
+	h := w.Header()
+	h.Set("ETag", etag)
+	if thumbType != "" {
+		h.Set("Content-Type", thumbType)
+	} else if inlineSafe(base) {
+		h.Set("Content-Type", meta.Mime)
+	} else {
+		h.Set("Content-Type", "application/octet-stream")
+		h.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": model.CleanFileName(meta.Name)}))
+	}
+	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	h.Set("Cache-Control", "private, max-age=31536000, immutable")
+	http.ServeContent(w, r, "", time.Time{}, f)
+}

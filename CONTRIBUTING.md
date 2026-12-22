@@ -1,0 +1,91 @@
+# Contributing to Atrium
+
+Thanks for helping. This guide covers setup, layout, standards and how to submit a change.
+
+By taking part you agree to the [Code of Conduct](CODE_OF_CONDUCT.md). Report security problems privately, see [SECURITY.md](SECURITY.md).
+
+## Repository layout
+
+```
+core/      Go daemon `atriumd`: bridges, localmx, store, API
+app/       Electron + React + TypeScript desktop app
+docs/      Architecture, API, privacy, FAQ, guides
+.github/   CI, release and security workflows, templates
+```
+
+Key paths:
+
+- `core/cmd/atriumd`: the daemon entry point.
+- `core/internal/bridges`: one file per network connector.
+- `core/internal/bridges/localmx.go`: the in-process Matrix connector that feeds the Atrium data model.
+- `core/cmd/atrium-sync` and `core/internal/sync*`: the optional sync server and client ([docs/sync.md](docs/sync.md)).
+- `app/`: UI code. It talks to the core only through the local API in [docs/api.md](docs/api.md).
+
+## Setup
+
+You need Go (the version in `core/go.mod`), Node.js 22.12 or newer and `git`. `make` is optional; every make target is a short command you can run by hand (see the README). The core builds with `CGO_ENABLED=0`, so no C compiler is needed.
+
+### Windows
+
+1. Install Go, Node.js 22.12 or newer and Git for Windows (it includes Git Bash).
+2. Optional: install `make` (for example `winget install ezwinports.make`) and run `make` from Git Bash. Without it, use the commands in the README.
+
+### macOS
+
+```sh
+brew install go node@22
+```
+
+### Linux
+
+Install Go and Node.js 22.12 or newer from your package manager or from their websites, plus `git`. For Electron on Debian or Ubuntu you may need `libgtk-3-0 libnss3 libasound2`.
+
+### App dependencies
+
+```sh
+npm --prefix app ci
+```
+
+## Everyday commands
+
+| Command | What it does |
+| --- | --- |
+| `make dev` | Build the core, then start the app with hot reload |
+| `make core` | Build `core/bin/atriumd` |
+| `make demo` | Run the core with sample data, no networks |
+| `make test` | Go and app tests |
+| `make lint` | go vet, gofmt check, eslint, format check and typecheck |
+| `make fmt` | Format all code |
+
+To work on the UI without the core, run `cd app && npm run dev:web` for the mock UI.
+
+## Coding standards
+
+### Go
+
+- Format with `gofmt`. CI runs `gofmt -l` and `go vet`.
+- Keep the core pure Go (`CGO_ENABLED=0`). Do not add cgo dependencies without a discussion.
+- Pass `context.Context` first, wrap errors with `%w`, and never log message content, tokens or phone numbers.
+- Add tests next to the code. Use the race detector locally when you touch concurrency: `go test -race ./...`.
+
+### TypeScript
+
+- Lint with eslint and format with prettier. CI runs `npm run lint`, `format:check`, `typecheck` and the Vitest tests.
+- No `any` without a comment explaining why.
+- The UI must not know Matrix. It only knows the domain model from the local API.
+- Keep interactions under 100 ms. Do not block the main thread.
+
+## Commits and pull requests
+
+- Use [Conventional Commits](https://www.conventionalcommits.org/): `feat(core): ...`, `fix(app): ...`, `docs: ...`, `chore: ...`.
+- Sign off every commit with the Developer Certificate of Origin: `git commit -s`. This adds a `Signed-off-by:` line and states that you have the right to submit the work under the project license ([developercertificate.org](https://developercertificate.org/)).
+- Keep pull requests small and focused. Fill in the template. Update docs and `CHANGELOG.md` (Unreleased) when behavior changes.
+- CI must be green (`ci-ok`) before a maintainer merges.
+
+## Adding a network
+
+See [docs/adding-a-network.md](docs/adding-a-network.md). Open a "Network request" issue first so we can agree on scope and risks.
+
+## License
+
+Contributions are licensed under AGPL-3.0-only, like the rest of the project.

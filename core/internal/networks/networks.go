@@ -1,0 +1,95 @@
+// Package networks is the static catalogue of chat networks Atrium knows
+// about. Whether a network can actually be connected depends on whether a
+// connector is compiled in (see internal/bridges).
+package networks
+
+import (
+	"strings"
+
+	"github.com/IAMichan/atrium/core/internal/model"
+)
+
+type Info struct {
+	ID     string
+	Name   string
+	Letter string
+	Color  string
+	// Caps are the default per-chat capabilities, refined per chat later.
+	Caps model.ChatCapabilities
+}
+
+const (
+	hour = 3600
+	day  = 24 * hour
+)
+
+// full is what the big messengers can do.
+var full = model.ChatCapabilities{
+	Reply: true, Edit: true, Delete: true, React: true, Typing: true, ReadReceipts: true, Attachments: true,
+	Voice: true, Stickers: true, Location: true, Polls: true, PollMaxOptions: 12,
+	Rename: true, SetAvatar: true, Invite: true, RemoveMembers: true, Leave: true, Block: true, DeleteChat: true,
+	Disappearing: []int64{day, 7 * day, 90 * day},
+}
+
+// Catalogue, in the order shown in the UI.
+var Catalogue = []Info{
+	{ID: "whatsapp", Name: "WhatsApp", Letter: "W", Color: "#1FA855", Caps: withMax(full, 65536)},
+	{ID: "signal", Name: "Signal", Letter: "S", Color: "#3A76F0", Caps: full},
+	{ID: "telegram", Name: "Telegram", Letter: "T", Color: "#2AA3DF", Caps: withMax(full, 4096)},
+	{ID: "instagram", Name: "Instagram", Letter: "I", Color: "#D6336C", Caps: with(full, func(c *model.ChatCapabilities) {
+		c.Edit, c.Location, c.Polls, c.PollMaxOptions, c.Disappearing, c.Report = false, false, false, 0, nil, true
+	})},
+	{ID: "messenger", Name: "Messenger", Letter: "M", Color: "#0084FF", Caps: full},
+	{ID: "linkedin", Name: "LinkedIn", Letter: "L", Color: "#0A66C2", Caps: model.ChatCapabilities{Reply: false, Edit: true, Delete: true, React: true, Typing: true, ReadReceipts: true, Attachments: true}},
+	{ID: "slack", Name: "Slack", Letter: "K", Color: "#7C3AED", Caps: with(full, func(c *model.ChatCapabilities) {
+		c.Threads, c.Voice, c.Stickers, c.Location, c.Polls, c.PollMaxOptions, c.Block, c.DeleteChat, c.Disappearing = true, false, false, false, false, 0, false, false, nil
+	})},
+	{ID: "discord", Name: "Discord", Letter: "D", Color: "#5865F2", Caps: withMax(full, 2000)},
+	{ID: "gmessages", Name: "Google Messages", Letter: "G", Color: "#1A73E8", Caps: model.ChatCapabilities{Reply: true, React: true, ReadReceipts: true, Attachments: true}},
+	{ID: "twitter", Name: "X", Letter: "X", Color: "#111111", Caps: model.ChatCapabilities{Reply: true, React: true, Typing: true, ReadReceipts: true, Attachments: true}},
+	{ID: "bluesky", Name: "Bluesky", Letter: "B", Color: "#1185FE", Caps: model.ChatCapabilities{React: true}},
+}
+
+func with(c model.ChatCapabilities, fn func(*model.ChatCapabilities)) model.ChatCapabilities {
+	fn(&c)
+	return c
+}
+
+func withMax(c model.ChatCapabilities, n int) model.ChatCapabilities {
+	c.MaxTextLength = n
+	return c
+}
+
+func Get(id string) (Info, bool) {
+	for _, n := range Catalogue {
+		if n.ID == id {
+			return n, true
+		}
+	}
+	return Info{}, false
+}
+
+// Caps returns the default capabilities of a kind of chat on a network.
+func Caps(id, kind string) model.ChatCapabilities {
+	n, ok := Get(id)
+	if !ok {
+		return model.ChatCapabilities{Reply: true, Attachments: true}
+	}
+	c := n.Caps
+	if kind == "dm" {
+		c.Rename, c.SetAvatar, c.Invite, c.RemoveMembers, c.Leave = false, false, false, false, false
+	} else {
+		c.Block, c.Report = false, false
+	}
+	return c
+}
+
+// Find looks a network up by ID or name, ignoring case.
+func Find(name string) string {
+	for _, n := range Catalogue {
+		if strings.EqualFold(n.ID, name) || strings.EqualFold(n.Name, name) {
+			return n.ID
+		}
+	}
+	return ""
+}

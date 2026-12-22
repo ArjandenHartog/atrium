@@ -1,0 +1,257 @@
+/*
+ * Design tokens. Components only use these variables, never raw colours, sizes or radii.
+ *
+ * APPEARANCE ATTRIBUTES (set on <html> by lib/appearance.ts, live, without rerendering):
+ *   data-theme          light | dark                  the resolved scheme (System already looked up)
+ *   data-variant        default | warm | dim | black  warm is a light variant, dim and black are dark
+ *   data-density        comfortable | compact         message spacing (Inbox rows follow prefs.compact)
+ *   data-text-size      small | normal | large | huge  zoom is applied by Electron; this is for CSS
+ *   data-message-style  bubbles | flat                flat = no bubbles, everything left aligned
+ *   data-bubble-width   narrow | normal | wide        sets --bubble-pct and --bubble-px
+ *   data-corners        soft | square                 square turns every --r-* into 2px
+ *   data-chat-bg        none | dots | lines           sets --chat-pattern (generated, no images)
+ *   data-font           inter | system | readable     sets --font-sans
+ *   data-avatars        on | off                      avatars next to messages (not in the inbox)
+ *   data-logos          small | normal | large        sets --logo-scale for network badges
+ *   data-panel-side     right | left                  side of the contact and side panels
+ *   data-inbox-width    custom (only when changed)    --inbox-width holds the width in px
+ *   data-contrast       more (only when the OS asks)  see the prefers-contrast block
+ * VARIABLES SET INLINE ON <html> (always safe to use): --accent --accent-hover --accent-soft
+ *   --on-accent --on-accent-soft --link, plus --font-sans --logo-scale --inbox-width.
+ * The static accent values below are the default indigo for the first paint; lib/appearance.ts
+ * replaces them. theme.test.ts keeps this file and lib/palette.ts in step and checks contrast.
+ */
+:root {
+  color-scheme: light;
+
+  /* Colour: surfaces, text, lines */
+  --bg: #ffffff;
+  --rail: #f7f7f9;
+  --rail-active: #ffffff;
+  --border: #ececf0;
+  --border-strong: #d5d7de;
+  --text: #15171c;
+  --soft: #474d5a;
+  --muted: #626877;
+  --field: #f1f2f5;
+  --hover: #f4f4f7;
+  --bubble: #f1f2f5;
+  --scrim: rgba(21, 23, 28, 0.32);
+
+  /* Colour: one accent */
+  --accent: #504fd5;
+  --accent-hover: #443ec4;
+  --accent-soft: #eeedfb;
+  --on-accent: #ffffff;
+  --on-accent-soft: #dcdcf7;
+  --link: #504fd5;
+  --focus: var(--link);
+
+  /* Colour: status */
+  --ok: #1a9d52;
+  --warn: #b45309;
+  --danger: #c62828;
+  --danger-soft: #fdf1f1;
+  --info: var(--link);
+
+  /* Spacing: a 4px scale */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+
+  /* Radius (square corners turn these down, see below) */
+  --r-xs: 4px;
+  --r-sm: 6px;
+  --r-md: 8px;
+  --r-lg: 12px;
+  --r-xl: 16px;
+  --r-pill: 999px;
+
+  /* Type */
+  --font-sans: 'Inter Variable', Inter, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: ui-monospace, 'Cascadia Code', 'SF Mono', Consolas, Menlo, monospace;
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-base: 13px;
+  --fs-md: 14px;
+  --fs-lg: 16px;
+  --fs-xl: 20px;
+  --fs-2xl: 26px;
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-semibold: 600;
+  --lh-tight: 1.25;
+  --lh-base: 1.4;
+  --lh-text: 1.45;
+  --tracking-body: -0.006em;
+  --tracking-tight: -0.011em;
+  --tracking-caps: 0.06em;
+
+  /* Elevation: a hairline plus a soft shadow, never a heavy one */
+  --shadow-xs: 0 1px 2px rgba(15, 17, 23, 0.06);
+  --shadow-sm: 0 0 0 1px rgba(15, 17, 23, 0.05), 0 2px 8px rgba(15, 17, 23, 0.06);
+  --shadow-pop: 0 0 0 1px rgba(15, 17, 23, 0.06), 0 8px 24px rgba(15, 17, 23, 0.12);
+  --shadow-dialog: 0 0 0 1px rgba(15, 17, 23, 0.06), 0 24px 64px rgba(15, 17, 23, 0.24);
+
+  /* Motion */
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --dur-fast: 100ms;
+  --dur: 160ms;
+  --dur-slow: 240ms;
+
+  /* Layout and chat appearance */
+  --titlebar: 0px;
+  --inbox-width: 340px;
+  --bubble-pct: 72%;
+  --bubble-px: 560px;
+  --logo-scale: 1;
+  --chat-pattern: none;
+  --scroll-thumb: color-mix(in srgb, var(--text) 22%, transparent);
+  --scroll-thumb-hover: color-mix(in srgb, var(--text) 38%, transparent);
+  --selection: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+:root[data-theme='light'][data-variant='warm'] {
+  --bg: #fbf9f5;
+  --rail: #f3efe8;
+  --rail-active: #fffdf9;
+  --border: #e8e2d7;
+  --border-strong: #d1c9ba;
+  --text: #1f1b16;
+  --soft: #514b43;
+  --muted: #675f54;
+  --field: #efe9de;
+  --hover: #f1ece3;
+  --bubble: #eee8dd;
+  --danger: #b92b2b;
+  --danger-soft: #fbeeea;
+  --scrim: rgba(31, 27, 22, 0.32);
+  --shadow-xs: 0 1px 2px rgba(60, 40, 10, 0.07);
+  --shadow-sm: 0 0 0 1px rgba(60, 40, 10, 0.06), 0 2px 8px rgba(60, 40, 10, 0.07);
+  --shadow-pop: 0 0 0 1px rgba(60, 40, 10, 0.07), 0 8px 24px rgba(60, 40, 10, 0.13);
+  --shadow-dialog: 0 0 0 1px rgba(60, 40, 10, 0.07), 0 24px 64px rgba(60, 40, 10, 0.26);
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #0f1115;
+  --rail: #14161b;
+  --rail-active: #1f232b;
+  --border: #23262e;
+  --border-strong: #353a46;
+  --text: #e8eaee;
+  --soft: #b4bac6;
+  --muted: #949bab;
+  --field: #1a1d24;
+  --hover: #191c22;
+  --bubble: #1f232b;
+  --scrim: rgba(3, 4, 6, 0.62);
+  --accent: #504fd5;
+  --accent-hover: #5a5ce3;
+  --accent-soft: #1c1d3b;
+  --on-accent: #ffffff;
+  --on-accent-soft: #f1f1fc;
+  --link: #96a2fc;
+  --ok: #3ecf7a;
+  --warn: #f5b83d;
+  --danger: #f87171;
+  --danger-soft: #2b1719;
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-sm: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 2px 8px rgba(0, 0, 0, 0.35);
+  --shadow-pop: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 8px 24px rgba(0, 0, 0, 0.5);
+  --shadow-dialog: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 24px 64px rgba(0, 0, 0, 0.6);
+}
+
+:root[data-theme='dark'][data-variant='dim'] {
+  --bg: #1c2028;
+  --rail: #21252e;
+  --rail-active: #2a2f3a;
+  --border: #2c313c;
+  --border-strong: #3f4552;
+  --text: #e6e9ef;
+  --soft: #b8bfcc;
+  --muted: #9aa2b2;
+  --field: #262b35;
+  --hover: #252a33;
+  --bubble: #2a2f3a;
+  --danger: #ff8080;
+  --danger-soft: #3a2226;
+  --scrim: rgba(8, 10, 14, 0.58);
+}
+
+:root[data-theme='dark'][data-variant='black'] {
+  --bg: #000000;
+  --rail: #0a0a0c;
+  --rail-active: #16171a;
+  --border: #1c1d21;
+  --border-strong: #2e3036;
+  --text: #ececf0;
+  --soft: #b5b8c1;
+  --muted: #9a9ea8;
+  --field: #121316;
+  --hover: #101114;
+  --bubble: #17181c;
+  --danger: #ff7b7b;
+  --danger-soft: #240f11;
+  --scrim: rgba(0, 0, 0, 0.72);
+  --shadow-pop: 0 0 0 1px rgba(255, 255, 255, 0.1), 0 8px 24px rgba(0, 0, 0, 0.7);
+  --shadow-dialog: 0 0 0 1px rgba(255, 255, 255, 0.1), 0 24px 64px rgba(0, 0, 0, 0.8);
+}
+
+/* First paint before the script has set data-theme: follow the system, no flash. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    color-scheme: dark;
+    --bg: #0f1115;
+    --rail: #14161b;
+    --border: #23262e;
+    --text: #e8eaee;
+    --field: #1a1d24;
+  }
+}
+
+:root[data-chrome='desktop'] {
+  --titlebar: 36px;
+}
+
+:root[data-corners='square'] {
+  --r-xs: 2px;
+  --r-sm: 2px;
+  --r-md: 2px;
+  --r-lg: 3px;
+  --r-xl: 4px;
+}
+
+/* Text size: Electron zooms the page; these only carry the choice for CSS and screenshots. */
+:root[data-density='compact'] {
+  --lh-text: 1.38;
+}
+
+/* The OS asks for more contrast: stronger lines, quiet text becomes normal text. */
+@media (prefers-contrast: more) {
+  :root {
+    --border: color-mix(in srgb, var(--text) 45%, var(--bg));
+    --border-strong: color-mix(in srgb, var(--text) 70%, var(--bg));
+    --muted: var(--soft);
+    --soft: color-mix(in srgb, var(--text) 92%, var(--bg));
+    --scroll-thumb: color-mix(in srgb, var(--text) 55%, transparent);
+  }
+}
+
+/* Windows high contrast and similar: let the system colours do the work. */
+@media (forced-colors: active) {
+  :root {
+    --border: CanvasText;
+    --border-strong: CanvasText;
+    --focus: Highlight;
+    --link: LinkText;
+    --muted: CanvasText;
+    --soft: CanvasText;
+  }
+}

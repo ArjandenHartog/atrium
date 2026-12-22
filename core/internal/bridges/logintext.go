@@ -1,0 +1,77 @@
+package bridges
+
+import (
+	"fmt"
+
+	linkedin "go.mau.fi/mautrix-linkedin/pkg/connector"
+	messenger "go.mau.fi/mautrix-meta/pkg/connector"
+	instagram "go.mau.fi/mautrix-meta/pkg/igconnector"
+	slack "go.mau.fi/mautrix-slack/pkg/connector"
+	twitter "go.mau.fi/mautrix-twitter/pkg/connector"
+	"maunium.net/go/mautrix/bridgev2"
+
+	"github.com/IAMichan/atrium/core/internal/networks"
+)
+
+// The connectors describe their login methods for people who run a bridge.
+// These texts say the same in the words of someone who just wants to chat.
+
+type flowText struct{ name, description string }
+
+var (
+	inBrowser = flowText{"Sign in on the website", "Opens the normal sign-in page. Works with two-step verification and passkeys."}
+	inAtrium  = flowText{"Username and password", "Type them here. They go straight to the network and are not stored."}
+	flowTexts = map[string]flowText{
+		"whatsapp/qr":    {"Scan a QR code", "The quickest way: point your phone at the screen."},
+		"whatsapp/phone": {"Use a code", "Type a code on your phone. Handy when the camera does not work."},
+		"telegram/qr":    {"Scan a QR code", "The quickest way: point your phone at the screen."},
+		"telegram/phone": {"Use your phone number", "Telegram sends you a code."},
+
+		"instagram/" + instagram.FlowIDCookies:          inBrowser,
+		"instagram/" + instagram.FlowIDWebNative:        inAtrium,
+		"instagram/" + instagram.FlowIDAndroidNative:    {"Username and password, another way", "Try this when the other two do not work."},
+		"messenger/" + messenger.FlowIDFacebookCookies:  {"Sign in with Facebook", "Opens the normal Facebook sign-in page."},
+		"messenger/" + messenger.FlowIDMessengerCookies: {"Sign in with Messenger", "For accounts without a Facebook profile."},
+		"linkedin/" + linkedin.FlowIDCookies:            inBrowser,
+		"linkedin/" + linkedin.FlowIDPassword:           inAtrium,
+		"slack/" + slack.LoginFlowIDEmail:               {"Use your email address", "Slack sends you a code. You then pick a workspace."},
+		"slack/" + slack.LoginFlowIDAuthToken:           {"Sign in on the website", "For workspaces with their own sign-in page, such as Google or Okta."},
+		"twitter/" + twitter.LoginFlowIDCookies:         inBrowser,
+		"twitter/" + twitter.LoginFlowIDPassword:        inAtrium,
+		"gmessages/google":                              {"Sign in with Google", "Then tap the matching emoji on your phone."},
+		"gmessages/qr":                                  {"Scan a QR code", "In Google Messages, open Device pairing on your phone."},
+		"bluesky/password":                              {"Use an app password", "Make one in Bluesky under Settings, Privacy and security, App passwords, and allow direct messages."},
+	}
+)
+
+// describeFlow gives a login method a name and description for the app.
+func describeFlow(network string, f bridgev2.LoginFlow) (name, description string) {
+	if t, ok := flowTexts[network+"/"+f.ID]; ok {
+		return t.name, t.description
+	}
+	return f.Name.Text, f.Description.Text
+}
+
+// describeStep replaces instructions that only make sense outside the app.
+func describeStep(network string, s *bridgev2.LoginStep) string {
+	name := network
+	if n, ok := networks.Get(network); ok {
+		name = n.Name
+	}
+	switch {
+	case s.CookiesParams != nil:
+		return fmt.Sprintf("Sign in to %s in the window that opens. It closes by itself when you are done.", name)
+	case s.DisplayAndWaitParams != nil && s.DisplayAndWaitParams.Type == bridgev2.LoginDisplayTypeQR:
+		switch network {
+		case "whatsapp":
+			return "On your phone, open WhatsApp, go to Settings, then Linked devices, and tap Link a device."
+		case "telegram":
+			return "On your phone, open Telegram, go to Settings, then Devices, and tap Link desktop device."
+		case "gmessages":
+			return "On your phone, open Google Messages, tap your photo, then Device pairing, and tap QR code scanner."
+		}
+	case network == "whatsapp" && s.UserInputParams != nil && s.Instructions.Text == "":
+		return "Type the phone number of your WhatsApp account, with the country code."
+	}
+	return s.Instructions.Text
+}

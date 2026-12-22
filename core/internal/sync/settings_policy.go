@@ -1,0 +1,155 @@
+package sync
+
+import (
+	"encoding/json"
+	"regexp"
+	"strings"
+)
+
+// The settings document is the one place where the app's own choices travel
+// between computers, and the one place where a stranger-controlled value (a
+// record from a hostile server or a stolen session) could be handed to the app.
+// So it is closed by default: only keys of a known kind, with a value of the
+// known shape, are stored or sent. Anything that points somewhere (an address
+// of an AI service, for instance) or that could carry a credential never syncs.
+
+const (
+	kindString = iota
+	kindBool
+	kindNumber
+	kindStringMap
+)
+
+// prefKinds are the general settings that sync. Addresses (aiUrl) are not in the
+// list on purpose: they stay on the computer that set them.
+var prefKinds = map[string]int{
+	"theme": kindString, "textSize": kindString, "compact": kindBool, "panelOpen": kindBool,
+	"lightVariant": kindString, "darkVariant": kindString, "accent": kindString,
+	"messageStyle": kindString, "bubbleWidth": kindString, "corners": kindString,
+	"chatBackground": kindString, "font": kindString, "showAvatars": kindBool, "logoSize": kindString,
+	"clock": kindString, "inboxWidth": kindNumber, "panelSide": kindString,
+	"notifications": kindBool, "notificationPreview": kindBool, "sound": kindString, "quietUntil": kindNumber,
+	"hideReceipts": kindBool, "hideTyping": kindBool, "hideDeleted": kindBool,
+	"undoSend": kindNumber, "hotkeys": kindStringMap, "aiModel": kindString, "transcribeModel": kindString,
+	"language": kindString,
+}
+
+var (
+	idPattern     = regexp.MustCompile(`^[A-Za-z0-9._~-]{1,80}$`)
+	accentPattern = regexp.MustCompile(`^(#[0-9a-fA-F]{6}|[a-z][a-z0-9-]{0,30})$`)
+	secretish     = regexp.MustCompile(`(?i)(secret|token|password|passwd|api[-_.]?key|apikey|ai[-_.]?key|credential|private)`)
+)
+
+const (
+	maxStringValue = 2000
+	maxSnippetText = 20000
+	maxDraftText   = 64 << 10
+)
+
+// settingAllowed says whether a key of the settings document, with this value
+// (nil removes it), may be stored and synced.
+func settingAllowed(key string, v json.RawMessage) bool {
+	if key == "" || len(key) > 200 || secretish.MatchString(key) {
+		return false
+	}
+	kind, rest, ok := strings.Cut(key, ":")
+	if !ok || rest == "" {
+		return false
+	}
+	remove := len(v) == 0 || string(v) == "null"
+	switch kind {
+	case "pref":
+		want, known := prefKinds[rest]
+		if !known {
+			return false
+		}
+		return remove || prefValueOK(rest, want, v)
+	case "snippet":
+		if !idPattern.MatchString(rest) {
+			return false
+		}
+		if remove {
+			return true
+		}
+		var s struct {
+			Name *string  `json:"name"`
+			Text *string  `json:"text"`
+			Pos  *float64 `json:"pos"`
+		}
+		return json.Unmarshal(v, &s) == nil && s.Name != nil && s.Text != nil &&
+			len(*s.Name) <= 200 && len(*s.Text) <= maxSnippetText
+	case "chatpref":
+		if len(rest) > 200 {
+			return false
+		}
+		if remove {
+			return true
+		}
+		var m map[string]json.RawMessage
+		if json.Unmarshal(v, &m) != nil || len(m) > 8 {
+			return false
+		}
+		for k, raw := range m {
+			switch k {
+			case "incognito":
+				var b bool
+				if json.Unmarshal(raw, &b) != nil {
+					return false
+				}
+			case "sound":
+				var s string
+				if json.Unmarshal(raw, &s) != nil || len(s) > 40 {
+					return false
+				}
+			default:
+				return false
+			}
+		}
+		return true
+	case "draft":
+		if len(rest) > 200 {
+			return false
+		}
+		if remove {
+			return true
+		}
+		var d struct {
+			Text *string  `json:"text"`
+			At   *float64 `json:"at"`
+		}
+		return json.Unmarshal(v, &d) == nil && d.Text != nil && d.At != nil && len(*d.Text) <= maxDraftText
+	}
+	return false
+}
+
+func prefValueOK(name string, kind int, v json.RawMessage) bool {
+	if len(v) > 8<<10 {
+		return false
+	}
+	switch kind {
+	case kindString:
+		var s string
+		if json.Unmarshal(v, &s) != nil || len(s) > maxStringValue {
+			return false
+		}
+		return name != "accent" || accentPattern.MatchString(s)
+	case kindBool:
+		var b bool
+		return json.Unmarshal(v, &b) == nil
+	case kindNumber:
+		var n float64
+		return json.Unmarshal(v, &n) == nil
+	case kindStringMap:
+		var m map[string]string
+		if json.Unmarshal(v, &m) != nil || len(m) > 200 {
+			return false
+		}
+		for k, s := range m {
+			if len(k) > 80 || len(s) > 80 {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}

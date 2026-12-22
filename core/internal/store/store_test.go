@@ -1,0 +1,247 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/IAMichan/atrium/core/internal/events"
+	"github.com/IAMichan/atrium/core/internal/model"
+)
+
+func open(t *testing.T) *Store {
+	t.Helper()
+	s, err := Open(context.Background(), filepath.Join(t.TempDir(), "test.db"), events.NewHub())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	return s
+}
+
+func must[T any](t *testing.T) func(T, error) T {
+	return func(v T, err error) T {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+}
+
+// dm creates an account, a person and their direct chat.
+func dm(t *testing.T, s *Store, network, remote, name string) *model.Chat {
+	t.Helper()
+	ctx := context.Background()
+	must[*model.Account](t)(s.UpsertAccount(ctx, "a-"+network, AccountPatch{Network: network, State: model.StateConnected}))
+	must[string](t)(s.UpsertIdentity(ctx, IdentityInput{Network: network, RemoteID: remote, AccountID: "a-" + network, Name: name}))
+	return must[*model.Chat](t)(s.ResolveChat(ctx, "!"+remote+":x", ChatMeta{AccountID: "a-" + network, Network: network, Kind: "dm", OtherRemoteID: remote}))
+}
+
+func add(t *testing.T, s *Store, n NewMessage) *model.Message {
+	t.Helper()
+	return must[*model.Message](t)(s.InsertMessage(context.Background(), n))
+}
+
+func TestPagingNeverSkipsEqualTimestamps(t *testing.T) {
+	s, ctx := open(t), context.Background()
+	c := dm(t, s, "whatsapp", "bob", "Bob")
+	for i := range 25 {
+		add(t, s, NewMessage{ID: fmt.Sprintf("m%02d", i), ChatID: c.ID, SenderID: "bob", Timestamp: int64(1000 + i/7), Text: "x"})
+	}
+	seen := map[string]bool{}
+	before := int64(0)
+	for range 30 {
+		page, more, err := s.ListMessages(ctx, []string{c.ID}, before, 3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range page {
+			if seen[m.ID] {
+				t.Errorf("%s was returned twice", m.ID)
+			}
+			seen[m.ID] = true
+		}
+		if !more {
+			break
+		}
+		before = page[0].Timestamp
+	}
+	if len(seen) != 25 {
+		t.Errorf("paging returned %d of 25 messages", len(seen))
+	}
+}
+
+func TestInsertIsIdempotent(t *testing.T) {
+	s, ctx := open(t), context.Background()
+	c := dm(t, s, "whatsapp", "bob", "Bob")
+	for range 2 {
+		add(t, s, NewMessage{ID: "m1", ChatID: c.ID, SenderID: "bob", Text: "hi", CountUnread: true})
+	}
+	if c = must[*model.Chat](t)(s.GetChat(ctx, c.ID)); c.UnreadCount != 1 {
+		t.Errorf("unread is %d, want 1", c.UnreadCount)
+	}
+}
+
+func TestNewMessageUnarchivesUnlessMuted(t *testing.T) {
+	s, ctx := open(t), context.Background()
+	c := dm(t, s, "whatsapp", "bob", "Bob")
+	yes, forever := true, int64(-1)
+	must[*model.Chat](t)(s.PatchChat(ctx, c.ID, ChatPatch{Archived: &yes}))
+	add(t, s, NewMessage{ID: "old", ChatID: c.ID, SenderID: "bob", Text: "from history"})
+	if !must[*model.Chat](t)(s.GetChat(ctx, c.ID)).Archived {
+		t.Error("history must not bring a chat back")
+	}
+	add(t, s, NewMessage{ID: "m1", ChatID: c.ID, SenderID: "bob", Text: "hi", CountUnread: true})
+	if must[*model.Chat](t)(s.GetChat(ctx, c.ID)).Archived {
+		t.Error("a new message should bring the chat back")
+	}
+	must[*model.Chat](t)(s.PatchChat(ctx, c.ID, ChatPatch{Archived: &yes, MutedUntil: &forever}))
+	add(t, s, NewMessage{ID: "m2", ChatID: c.ID, SenderID: "bob", Text: "hi", CountUnread: true})
+	if !must[*model.Chat](t)(s.GetChat(ctx, c.ID)).Archived {
+		t.Error("a muted chat should stay archived")
+	}
+}
+
+func TestMergeAndUnmerge(t *testing.T) {
+	s, ctx := open(t), context.Background()
+	a, b := dm(t, s, "whatsapp", "bob-wa", "Bob"), dm(t, s, "signal", "bob-sg", "Bobby")
+	merged := must[*model.Contact](t)(s.MergeContacts(ctx, []string{a.ContactID, b.ContactID}))
+	if len(merged.Identities) != 2 {
+		t.Fatalf("merged contact has %d identities", len(merged.Identities))
+	}
+	for _, id := range []string{a.ID, b.ID} {
+		if c := must[*model.Chat](t)(s.GetChat(ctx, id)); c.ContactID != merged.ID {
+			t.Errorf("chat %s still points to %s", id, c.ContactID)
+		}
+	}
+	rest, split, err := s.UnmergeIdentity(ctx, merged.ID, "signal", "bob-sg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rest.ID == split.ID || len(rest.Identities) != 1 || len(split.Identities) != 1 {
+		t.Errorf("unmerge left %+v and %+v", rest, split)
+	}
+}
+
+func TestSearch(t *testing.T) {
+	s, ctx := open(t), context.Background()
+	bob, eve := dm(t, s, "whatsapp", "bob", "Bob"), dm(t, s, "signal", "eve", "Eve")
+	day := func(d int) int64 { return time.Date(2026, 3, d, 12, 0, 0, 0, time.Local).UnixMilli() }
+	add(t, s, NewMessage{ID: "1", ChatID: bob.ID, SenderID: "bob", SenderName: "Bob", Timestamp: day(1), Text: "Good café nearby"})
+	add(t, s, NewMessage{ID: "2", ChatID: bob.ID, IsMe: true, Timestamp: day(2), Text: "See https://example.com about the cafe"})
+	add(t, s, NewMessage{ID: "3", ChatID: eve.ID, SenderID: "eve", SenderName: "Eve", Timestamp: day(3), Text: "Cafe photo", Kind: "media",
+		Attachments: []model.Attachment{{ID: "x", Kind: "image"}}})
+	add(t, s, NewMessage{ID: "4", ChatID: eve.ID, SenderID: "eve", SenderName: "Eve", Timestamp: day(4), Text: "Bye"})
+	must[*model.Message](t)(s.MarkMessageDeleted(ctx, "4"))
+
+	for query, want := range map[string]string{
+		"cafe":                  "321",
+		"caf":                   "321",
+		"cafe from:me":          "2",
+		"cafe from:bob":         "1",
+		"cafe in:signal":        "3",
+		"cafe in:Bob":           "21",
+		"has:photo":             "3",
+		"has:link":              "2",
+		"cafe after:2026-03-02": "32",
+		"before:2026-03-02":     "1",
+		"bye":                   "",
+		"":                      "",
+		`"`:                     "",
+		"from:%":                "",
+		"what:ever":             "",
+	} {
+		got := ""
+		for _, m := range must[[]*model.Message](t)(s.SearchMessages(ctx, ParseSearch(query))) {
+			got += m.ID
+		}
+		if got != want {
+			t.Errorf("%q found %q, want %q", query, got, want)
+		}
+	}
+	scoped := ParseSearch("cafe")
+	scoped.ChatIDs = []string{eve.ID}
+	if hits := must[[]*model.Message](t)(s.SearchMessages(ctx, scoped)); len(hits) != 1 || hits[0].ChatTitle != "Eve" {
+		t.Errorf("search in one chat returned %+v", hits)
+	}
+}
+
+func TestReactionsAreGrouped(t *testing.T) {
+	s, ctx := open(t), context.Background()
+	c := dm(t, s, "whatsapp", "bob", "Bob")
+	add(t, s, NewMessage{ID: "m1", ChatID: c.ID, IsMe: true, Text: "hi"})
+	must[*model.Message](t)(s.AddReaction(ctx, "e1", "m1", "bob", "Bob", false, "👍", 1))
+	m := must[*model.Message](t)(s.AddReaction(ctx, "e2", "m1", "", "You", true, "👍", 2))
+	if len(m.Reactions) != 1 || m.Reactions[0].Count != 2 || !m.Reactions[0].Me {
+		t.Errorf("unexpected reactions: %+v", m.Reactions)
+	}
+}
+
+func TestScheduled(t *testing.T) {
+	s, ctx := open(t), context.Background()
+	c := dm(t, s, "whatsapp", "bob", "Bob")
+	soon, past := time.Now().Add(time.Hour).UnixMilli(), time.Now().Add(-time.Second).UnixMilli()
+	for _, m := range []model.Scheduled{
+		{ID: "later", ChatID: c.ID, Text: "later", SendAt: soon},
+		{ID: "due", ChatID: c.ID, Text: "due", SendAt: past},
+		{ID: "nudge", ChatID: c.ID, Text: "still there?", SendAt: soon, CancelOnReply: true},
+	} {
+		must[*model.Scheduled](t)(s.AddScheduled(ctx, m))
+	}
+	if due := must[[]*model.Scheduled](t)(s.DueScheduled(ctx)); len(due) != 1 || due[0].ID != "due" {
+		t.Errorf("due: %+v", due)
+	}
+	if err := s.FailScheduled(ctx, "due", "offline"); err != nil {
+		t.Fatal(err)
+	}
+	if due := must[[]*model.Scheduled](t)(s.DueScheduled(ctx)); len(due) != 0 {
+		t.Error("a failed message must wait for the user")
+	}
+	add(t, s, NewMessage{ID: "m1", ChatID: c.ID, SenderID: "bob", Text: "here!", CountUnread: true})
+	if _, err := s.GetScheduled(ctx, "nudge"); !errors.Is(err, ErrNotFound) {
+		t.Error("the reply should cancel the nudge")
+	}
+	if left := must[[]*model.Scheduled](t)(s.ListScheduled(ctx)); len(left) != 2 {
+		t.Errorf("%d messages left, want 2", len(left))
+	}
+}
+
+func TestSnoozeExpires(t *testing.T) {
+	s, ctx := open(t), context.Background()
+	c := dm(t, s, "whatsapp", "bob", "Bob")
+	past := time.Now().Add(-time.Minute).UnixMilli()
+	must[*model.Chat](t)(s.PatchChat(ctx, c.ID, ChatPatch{SnoozedUntil: &past}))
+	if n := must[int](t)(s.ExpireSnoozes(ctx)); n != 1 {
+		t.Fatalf("%d chats woke up, want 1", n)
+	}
+	if c = must[*model.Chat](t)(s.GetChat(ctx, c.ID)); c.SnoozedUntil != 0 || c.UnreadCount != 1 {
+		t.Errorf("chat did not come back as unread: %+v", c)
+	}
+}
+
+// A synced change that arrives while a message is being sent must not put it back on the list.
+func TestAScheduledMessageBeingSentCannotBeChanged(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	chat, err := s.ResolveChat(ctx, "!sending:x", ChatMeta{AccountID: "a", Network: "signal", Kind: "group", Title: "Team"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.AddScheduled(ctx, model.Scheduled{ID: "s1", ChatID: chat.ID, Text: "hi", SendAt: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.BeginSending(ctx, "s1"); err != nil {
+		t.Fatal(err)
+	}
+	text := "changed"
+	if _, err = s.PatchScheduled(ctx, "s1", ScheduledPatch{Text: &text}); !errors.Is(err, ErrBusy) {
+		t.Errorf("a change while sending: %v, want ErrBusy", err)
+	}
+	if due, _ := s.DueScheduled(ctx); len(due) != 0 {
+		t.Error("the message is due again and would be sent twice")
+	}
+}

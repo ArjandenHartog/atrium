@@ -1,0 +1,120 @@
+import { useEffect } from 'react'
+import { Logo } from '@/components/Logo'
+import { useActiveConversation } from '@/hooks/useConversations'
+import { useShortcuts } from '@/hooks/useShortcuts'
+import { unreadBadgeTotal } from '@/lib/chats'
+import { watchPrefs, type TextSize } from '@/lib/prefs'
+import { applyTheme, watchSystemTheme } from '@/lib/theme'
+import { useStore } from '@/store'
+import { Conversation } from './features/Conversation'
+import { Overlays } from './features/Overlays'
+import { SyncBridge } from './features/sync'
+import { Shell, TitleBar } from './features/Shell'
+
+const ZOOM: Record<TextSize, number> = { small: 0.9, normal: 1, large: 1.12, huge: 1.25 }
+
+export function App() {
+  useShortcuts()
+  useSystemHooks()
+  const status = useStore((s) => s.coreStatus)
+  const loaded = useStore((s) => s.loaded)
+  const solo = useStore((s) => s.soloKey !== null)
+  return (
+    <div className="app">
+      <TitleBar />
+      {status === 'failed' ? (
+        <CoreFailed />
+      ) : status === 'connecting' && !loaded ? (
+        <Starting />
+      ) : solo ? (
+        <div className="shell solo">
+          <Conversation />
+        </div>
+      ) : (
+        <Shell />
+      )}
+      <Overlays />
+      <SyncBridge />
+    </div>
+  )
+}
+
+function Starting() {
+  return (
+    <div className="stage">
+      <Logo size={52} />
+      <span className="spinner" role="status" aria-label="Starting Atrium" />
+    </div>
+  )
+}
+
+function CoreFailed() {
+  const message = useStore((s) => s.coreMessage)
+  return (
+    <div className="stage" role="alert">
+      <Logo size={52} />
+      <h1>Atrium could not start</h1>
+      <p>
+        The part that talks to your networks did not start. Your messages are still on this
+        computer.
+      </p>
+      {message && <code>{message}</code>}
+      <button className="btn primary" onClick={() => void useStore.getState().retryCore()}>
+        Try again
+      </button>
+    </div>
+  )
+}
+
+/** Keeps the world outside React in step: theme, badge, notifications and read state. */
+function useSystemHooks(): void {
+  const theme = useStore((s) => s.prefs.theme)
+  useEffect(() => {
+    applyTheme(theme)
+    window.atrium?.setTheme(theme)
+    if (theme !== 'system') return
+    return watchSystemTheme(() => {
+      applyTheme('system')
+      // Re-render the parts that show which theme is active.
+      useStore.setState((s) => ({ prefs: { ...s.prefs } }))
+    })
+  }, [theme])
+
+  const zoom = useStore((s) => ZOOM[s.prefs.textSize])
+  useEffect(() => window.atrium?.setZoom(zoom), [zoom])
+  useEffect(() => watchPrefs((prefs) => useStore.setState({ prefs })), [])
+
+  // A held message goes out when the app closes, not into the void.
+  useEffect(() => {
+    const flush = (): void => useStore.getState().flushHeld()
+    window.addEventListener('beforeunload', flush)
+    return () => window.removeEventListener('beforeunload', flush)
+  }, [])
+
+  const solo = useStore((s) => s.soloKey !== null)
+  const chats = useStore((s) => s.chats)
+  const labels = useStore((s) => s.labels)
+  const unread = unreadBadgeTotal(Object.values(chats), labels, Date.now())
+  useEffect(() => {
+    if (!solo) window.atrium?.setBadgeCount(unread)
+  }, [unread, solo])
+
+  useEffect(
+    () => window.atrium?.onNotificationClick((chatId) => useStore.getState().openChat(chatId)),
+    [],
+  )
+
+  // Messages that arrive in the open conversation are read as soon as the window has focus.
+  const active = useActiveConversation()
+  const view = useStore((s) => s.view)
+  const key = view === 'inbox' && active && active.unread > 0 ? active.key : null
+  useEffect(() => {
+    if (!key) return
+    const read = (): void => {
+      if (document.hasFocus()) useStore.getState().markConversationRead(key)
+    }
+    read()
+    window.addEventListener('focus', read)
+    return () => window.removeEventListener('focus', read)
+  }, [key])
+}

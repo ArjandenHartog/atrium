@@ -1,0 +1,52 @@
+import type { Chat, Label, Message } from '@/api/types'
+import { isLabelQuiet } from './labels'
+
+export function isMuted(chat: Chat, now: number): boolean {
+  const until = chat.muted_until
+  return until === -1 || (typeof until === 'number' && until > now)
+}
+
+export function isSnoozed(chat: Chat, now: number): boolean {
+  return typeof chat.snoozed_until === 'number' && chat.snoozed_until > now
+}
+
+export interface NotifyContext {
+  /** The message was not in the store before this event. */
+  isNew: boolean
+  message: Message
+  chat: Chat | undefined
+  now: number
+  windowFocused: boolean
+  enabled: boolean
+  labels: Record<string, Label>
+}
+
+const FRESH_MS = 2 * 60_000
+
+/** New, recent, incoming messages in unmuted chats while the window is in the background. */
+export function shouldNotify(ctx: NotifyContext): boolean {
+  const { message, chat } = ctx
+  if (!ctx.enabled || ctx.windowFocused || !ctx.isNew || !chat) return false
+  if (message.sender.is_me || message.deleted) return false
+  if (message.kind === 'system' || message.kind === 'notice') return false
+  if (chat.request || chat.blocked || chat.low_priority || chat.archived) return false
+  if (chat.mentions_only && chat.mentions === 0) return false
+  if (chat.labels.some((id) => ctx.labels[id] && isLabelQuiet(ctx.labels[id], ctx.now)))
+    return false
+  if (ctx.now - message.timestamp > FRESH_MS) return false
+  return !isMuted(chat, ctx.now)
+}
+
+export function unreadBadgeTotal(
+  chats: Iterable<Chat>,
+  labels: Record<string, Label>,
+  now: number,
+): number {
+  let total = 0
+  for (const chat of chats) {
+    if (chat.archived || chat.request || chat.low_priority || isMuted(chat, now)) continue
+    if (chat.labels.some((id) => labels[id] && isLabelQuiet(labels[id], now))) continue
+    total += chat.unread_count
+  }
+  return total
+}

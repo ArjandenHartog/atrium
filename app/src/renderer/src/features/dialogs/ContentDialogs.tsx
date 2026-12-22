@@ -1,0 +1,539 @@
+import { LocateFixed, MapPin, Plus, Settings, X } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { GeoLocation, Outgoing } from '@/api/types'
+import { summarize } from '@/lib/ai'
+import { mapUrl, parseLocation } from '@/lib/location'
+import { mergeTimeline } from '@/store/selectors'
+import { useStore } from '@/store'
+import { useConversationByKey, Buttons, Empty, Loading, Modal, closeDialog, useAction } from './kit'
+
+// ---- poll ----------------------------------------------------------------------------------
+
+const MIN_OPTIONS = 2
+const POLL_MAX = 12
+
+export function PollDialog({ chatId, out }: { chatId: string; out: Partial<Outgoing> }) {
+  const caps = useStore((s) => s.chats[chatId]?.capabilities)
+  const max = Math.min(POLL_MAX, caps?.poll_max_options || POLL_MAX)
+  const [question, setQuestion] = useState('')
+  const [options, setOptions] = useState(['', ''])
+  const [multiple, setMultiple] = useState(false)
+  const fields = useRef<(HTMLInputElement | null)[]>([])
+  const focusNext = useRef<number | null>(null)
+
+  useEffect(() => {
+    if (focusNext.current === null) return
+    fields.current[focusNext.current]?.focus()
+    focusNext.current = null
+  }, [options.length])
+
+  if (!caps?.polls) {
+    return (
+      <Modal
+        label="Poll"
+        title="Poll"
+        width={380}
+        onClose={closeDialog}
+        onSubmit={closeDialog}
+        foot={
+          <button type="submit" className="btn primary">
+            Close
+          </button>
+        }
+      >
+        <Empty>This chat does not support polls.</Empty>
+      </Modal>
+    )
+  }
+
+  const filled = options.map((o) => o.trim()).filter(Boolean)
+  const unique = new Set(filled.map((o) => o.toLowerCase())).size === filled.length
+  const valid = question.trim() !== '' && filled.length >= MIN_OPTIONS && unique
+  const forcedMultiple = !!caps.poll_multiple_only
+
+  const setOption = (i: number, value: string): void =>
+    setOptions((list) => list.map((o, j) => (j === i ? value : o)))
+
+  const send = (): void => {
+    if (!valid) return
+    void useStore
+      .getState()
+      .sendPoll(
+        chatId,
+        { question: question.trim(), options: filled, multiple: multiple || forcedMultiple },
+        out,
+      )
+    closeDialog()
+  }
+
+  const onOptionKey = (e: React.KeyboardEvent, i: number): void => {
+    if (e.key !== 'Enter' || e.nativeEvent.isComposing) return
+    if (e.ctrlKey || e.metaKey) return // submits the form
+    e.preventDefault()
+    if (i < options.length - 1) fields.current[i + 1]?.focus()
+    else if (options[i]?.trim() && options.length < max) {
+      focusNext.current = i + 1
+      setOptions((list) => [...list, ''])
+    } else if (valid) send()
+  }
+
+  return (
+    <Modal
+      label="Create poll"
+      title="Create a poll"
+      sub={unique || filled.length < 2 ? 'Everyone in the chat can vote.' : undefined}
+      width={440}
+      onClose={closeDialog}
+      onSubmit={send}
+      error={!unique ? 'Each answer needs to be different.' : null}
+      foot={<Buttons onClose={closeDialog} label="Send poll" disabled={!valid} />}
+    >
+      <label className="when-field">
+        <span>Question</span>
+        <input
+          className="input"
+          data-autofocus
+          value={question}
+          maxLength={255}
+          placeholder="What do you want to ask?"
+          onChange={(e) => setQuestion(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing && !valid) {
+              e.preventDefault()
+              fields.current[0]?.focus()
+            }
+          }}
+        />
+      </label>
+      <div className="dlg-options">
+        <span className="dlg-label">Answers</span>
+        {options.map((o, i) => (
+          <div key={i} className="dlg-row">
+            <input
+              ref={(el) => {
+                fields.current[i] = el
+              }}
+              className="input"
+              aria-label={`Answer ${i + 1}`}
+              value={o}
+              maxLength={100}
+              placeholder={`Answer ${i + 1}`}
+              onChange={(e) => setOption(i, e.target.value)}
+              onKeyDown={(e) => onOptionKey(e, i)}
+            />
+            {options.length > MIN_OPTIONS && (
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label={`Remove answer ${i + 1}`}
+                onClick={() => setOptions((list) => list.filter((_, j) => j !== i))}
+              >
+                <X size={16} />
+              </button>
+            )}
+          </div>
+        ))}
+        {options.length < max && (
+          <button
+            type="button"
+            className="btn dlg-add"
+            onClick={() => {
+              focusNext.current = options.length
+              setOptions((list) => [...list, ''])
+            }}
+          >
+            <Plus size={15} /> Add answer
+          </button>
+        )}
+        <p className="dlg-meta">
+          {options.length} of {max} answers. Enter in the last answer adds another.
+        </p>
+      </div>
+      {forcedMultiple ? (
+        <p className="dlg-note">This network always lets people choose more than one answer.</p>
+      ) : (
+        <label className="dlg-check">
+          <input
+            type="checkbox"
+            checked={multiple}
+            onChange={(e) => setMultiple(e.target.checked)}
+          />
+          <span>Allow more than one answer</span>
+        </label>
+      )}
+    </Modal>
+  )
+}
+
+// ---- location ------------------------------------------------------------------------------
+
+function degrees(value: number, plus: string, minus: string): string {
+  return `${Math.abs(value).toFixed(5)}° ${value >= 0 ? plus : minus}`
+}
+
+/** A quiet stand-in for a map: a grid that moves with the place, so nothing is fetched. */
+function PlacePreview({ place }: { place: GeoLocation }) {
+  const dx = ((place.lng % 1) + 1) % 1
+  const dy = ((place.lat % 1) + 1) % 1
+  return (
+    <div className="dlg-map">
+      <svg viewBox="0 0 200 110" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+        {Array.from({ length: 9 }, (_, i) => (
+          <line key={`v${i}`} x1={(i + dx) * 25} y1="0" x2={(i + dx) * 25} y2="110" />
+        ))}
+        {Array.from({ length: 6 }, (_, i) => (
+          <line key={`h${i}`} x1="0" y1={(i + dy) * 22} x2="200" y2={(i + dy) * 22} />
+        ))}
+      </svg>
+      <MapPin size={30} aria-hidden="true" />
+    </div>
+  )
+}
+
+export function LocationDialog({ chatId }: { chatId: string }) {
+  const canSend = useStore((s) => s.chats[chatId]?.capabilities.location)
+  const [input, setInput] = useState('')
+  const [name, setName] = useState('')
+  const [fromDevice, setFromDevice] = useState<GeoLocation | null>(null)
+  const [locating, setLocating] = useState(false)
+  const [problem, setProblem] = useState<string | null>(null)
+  const { busy, error, run } = useAction()
+
+  const parsed = useMemo(() => (input.trim() ? parseLocation(input) : null), [input])
+  const place = parsed ?? fromDevice
+  const unclear = input.trim() !== '' && !parsed
+
+  if (!canSend) {
+    return (
+      <Modal
+        label="Location"
+        title="Share a location"
+        width={380}
+        onClose={closeDialog}
+        onSubmit={closeDialog}
+        foot={
+          <button type="submit" className="btn primary">
+            Close
+          </button>
+        }
+      >
+        <Empty>This chat cannot receive locations.</Empty>
+      </Modal>
+    )
+  }
+
+  const locate = (): void => {
+    if (!navigator.geolocation) {
+      setProblem('This computer cannot find its location. Paste a map link or coordinates instead.')
+      return
+    }
+    setLocating(true)
+    setProblem(null)
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLocating(false)
+        setInput('')
+        setFromDevice({ lat: pos.coords.latitude, lng: pos.coords.longitude })
+      },
+      () => {
+        setLocating(false)
+        setProblem('Could not find your location. Paste a map link or coordinates instead.')
+      },
+      { timeout: 10_000 },
+    )
+  }
+
+  const send = (): void => {
+    if (!place) return
+    void run(async () => {
+      await useStore.getState().sendLocation(chatId, { ...place, name: name.trim() || undefined })
+      closeDialog()
+    }, 'Could not send the location. Try again.')
+  }
+
+  return (
+    <Modal
+      label="Share a location"
+      title="Share a location"
+      sub="Paste a link from a map app, or type coordinates such as 52.3702, 4.8952."
+      width={440}
+      onClose={closeDialog}
+      onSubmit={send}
+      busy={busy}
+      error={
+        error ??
+        (unclear ? 'No coordinates found in that. Try a map link or two numbers.' : problem)
+      }
+      foot={
+        <Buttons
+          onClose={closeDialog}
+          label="Send location"
+          busy={busy}
+          busyLabel="Sending…"
+          disabled={!place}
+        />
+      }
+    >
+      <label className="when-field">
+        <span>Map link or coordinates</span>
+        <input
+          className="input"
+          data-autofocus
+          value={input}
+          spellCheck={false}
+          aria-invalid={unclear}
+          placeholder="https://… or 52.3702, 4.8952"
+          onChange={(e) => {
+            setInput(e.target.value)
+            setFromDevice(null)
+          }}
+        />
+      </label>
+      <button type="button" className="btn dlg-add" disabled={locating} onClick={locate}>
+        <LocateFixed size={15} /> {locating ? 'Looking…' : 'Use my location'}
+      </button>
+      {place && (
+        <div className="dlg-preview">
+          <PlacePreview place={place} />
+          <b>
+            {degrees(place.lat, 'N', 'S')}, {degrees(place.lng, 'E', 'W')}
+          </b>
+          <a href={mapUrl(place)} target="_blank" rel="noreferrer">
+            Check it on a map
+          </a>
+        </div>
+      )}
+      <label className="when-field">
+        <span>Name (optional)</span>
+        <input
+          className="input"
+          value={name}
+          maxLength={100}
+          placeholder="Where is this?"
+          onChange={(e) => setName(e.target.value)}
+        />
+      </label>
+    </Modal>
+  )
+}
+
+// ---- summary -------------------------------------------------------------------------------
+
+type Scope = 'last' | 'unread'
+const LAST = 60
+const MAX_CHARS = 12_000
+
+function aiHost(url: string): string {
+  try {
+    return new URL(url).host
+  } catch {
+    return url
+  }
+}
+
+export function SummaryDialog({ chatKey }: { chatKey: string }) {
+  const conversation = useConversationByKey(chatKey)
+  const lists = useStore((s) => s.messages)
+  const aiUrl = useStore((s) => s.prefs.aiUrl)
+  const openedUnread = useStore((s) => (s.activeKey === chatKey ? s.openedUnread : 0))
+  const [configured, setConfigured] = useState<boolean | null>(window.atrium ? null : false)
+  const [scope, setScope] = useState<Scope>(openedUnread > 0 ? 'unread' : 'last')
+  const [result, setResult] = useState<string | null>(null)
+  const { busy, error, run } = useAction()
+
+  useEffect(() => {
+    void window.atrium
+      ?.hasSecret('ai')
+      .then(setConfigured)
+      .catch(() => setConfigured(false))
+  }, [])
+
+  useEffect(() => {
+    if (conversation && conversation.chatIds.every((id) => !lists[id])) {
+      void useStore.getState().loadTimeline(chatKey)
+    }
+  }, [chatKey, conversation, lists])
+
+  const messages = useMemo(() => {
+    if (!conversation) return []
+    const all = mergeTimeline(conversation.chatIds.map((id) => lists[id])).filter(
+      (m) =>
+        (m.kind === 'text' || m.kind === 'media') &&
+        !m.deleted &&
+        (m.text || m.attachments.length > 0),
+    )
+    return scope === 'unread' && openedUnread > 0 ? all.slice(-openedUnread) : all.slice(-LAST)
+  }, [conversation, lists, scope, openedUnread])
+
+  const transcript = useMemo(() => {
+    const lines = messages.map(
+      (m) => `${m.sender.is_me ? 'Me' : m.sender.name}: ${m.text || '[attachment]'}`,
+    )
+    let text = lines.join('\n')
+    if (text.length > MAX_CHARS) text = text.slice(text.length - MAX_CHARS)
+    return text
+  }, [messages])
+
+  if (!conversation) return null
+
+  const go = (): void => {
+    if (!transcript) return
+    void run(async () => {
+      setResult(await summarize(transcript))
+    }, 'Could not get a summary. Check the AI settings and try again.')
+  }
+
+  const notReady = configured === false
+  const host = aiHost(aiUrl)
+
+  return (
+    <Modal
+      label="Summarise this chat"
+      title={`Summarise ${conversation.title}`}
+      width={480}
+      onClose={closeDialog}
+      onSubmit={result ? closeDialog : go}
+      busy={busy}
+      error={error}
+      foot={
+        result ? (
+          <>
+            <button type="button" className="btn" onClick={() => setResult(null)}>
+              Back
+            </button>
+            <button type="submit" className="btn primary">
+              Done
+            </button>
+          </>
+        ) : (
+          <Buttons
+            onClose={closeDialog}
+            label="Summarise"
+            busy={busy}
+            busyLabel="Reading…"
+            disabled={notReady || configured === null || messages.length === 0}
+          />
+        )
+      }
+    >
+      {notReady ? (
+        <div className="dlg-notice">
+          <p>
+            Summaries need an AI service of your own. It is optional and off until you add a key.
+          </p>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => useStore.getState().openSettings('extras')}
+          >
+            <Settings size={15} /> Open AI settings
+          </button>
+        </div>
+      ) : result ? (
+        <div className="dlg-summary">
+          {result
+            .split('\n')
+            .filter(Boolean)
+            .map((line, i) => (
+              <p key={i}>{line.replace(/^[-*•]\s*/, '')}</p>
+            ))}
+        </div>
+      ) : (
+        <>
+          {openedUnread > 0 && (
+            <div className="dlg-tabs" role="tablist" aria-label="Which messages">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={scope === 'unread'}
+                onClick={() => setScope('unread')}
+              >
+                {openedUnread} new
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={scope === 'last'}
+                onClick={() => setScope('last')}
+              >
+                Last {LAST}
+              </button>
+            </div>
+          )}
+          {messages.length === 0 ? (
+            conversation.chatIds.some((id) => lists[id]) ? (
+              <Empty>There are no messages to summarise yet.</Empty>
+            ) : (
+              <Loading text="Loading messages…" />
+            )
+          ) : (
+            <p>
+              {messages.length} {messages.length === 1 ? 'message' : 'messages'} will be read.
+            </p>
+          )}
+          <p className="dlg-notice-line">
+            The text of these messages is sent to your AI service ({host}). Nothing is sent until
+            you press Summarise.
+          </p>
+        </>
+      )}
+    </Modal>
+  )
+}
+
+// ---- confirm -------------------------------------------------------------------------------
+
+export function ConfirmDialog({
+  title,
+  text,
+  action,
+  danger,
+  run,
+}: {
+  title: string
+  text: string
+  action: string
+  danger?: boolean
+  run: () => Promise<void> | void
+}) {
+  const { busy, error, run: go } = useAction()
+  const confirm = (): void =>
+    void go(async () => {
+      await run()
+      if (useStore.getState().dialog?.type === 'confirm') closeDialog()
+    })
+  return (
+    <Modal
+      label={title}
+      title={title}
+      sub={text}
+      width={420}
+      onClose={closeDialog}
+      onSubmit={confirm}
+      busy={busy}
+      error={error}
+      foot={
+        <>
+          <button
+            type="button"
+            className="btn"
+            data-autofocus={danger ? '' : undefined}
+            onClick={closeDialog}
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            className={`btn ${danger ? 'danger solid' : 'primary'}`}
+            data-autofocus={danger ? undefined : ''}
+            disabled={busy}
+          >
+            {busy ? `${action}…` : action}
+          </button>
+        </>
+      }
+    >
+      {null}
+    </Modal>
+  )
+}

@@ -1,0 +1,381 @@
+import {
+  Archive,
+  ArchiveRestore,
+  Clock,
+  Eye,
+  EyeOff,
+  MoreHorizontal,
+  PanelRight,
+  Plus,
+  Search,
+} from 'lucide-react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { Avatar } from '@/components/Avatar'
+import { Logo } from '@/components/Logo'
+import { NetworkBadge, useNetwork } from '@/components/NetworkBadge'
+import { Popover } from '@/components/Popover'
+import { useActiveConversation } from '@/hooks/useConversations'
+import { useOnline } from '@/hooks/useOnline'
+import { accountLevel, accountStatusText } from '@/lib/health'
+import { keysOf, showCombo, type HotkeyId } from '@/lib/hotkeys'
+import { formatShortcut } from '@/lib/keys'
+import { defaultChatId, type Conversation as Convo } from '@/lib/merge'
+import { joinNames, networkInfo } from '@/lib/networks'
+import { privacyOf } from '@/lib/prefs'
+import { useStore } from '@/store'
+import { mergeTimeline } from '@/store/selectors'
+import { useNarrow } from '@/hooks/useNarrow'
+import { Composer } from './Composer'
+import { ContactPanel } from './ContactPanel'
+import { accountLabel } from '@/lib/accounts'
+import { useMembers } from './members'
+import { ChatMenu } from './RowMenu'
+import { Sheet } from './Sheet'
+import { SidePanelHost } from './SidePanel'
+import { Timeline } from './Timeline'
+
+export function Conversation() {
+  // A window for one chat is small: start with the details closed (without changing the saved choice).
+  useEffect(() => {
+    if (useStore.getState().soloKey) useStore.setState({ panelOpen: false })
+  }, [])
+  const conversation = useActiveConversation()
+  const panelOpen = useStore((s) => s.panelOpen)
+  const side = useStore((s) => s.side)
+  const narrow = useNarrow()
+  const noAccounts = useStore((s) => s.loaded && Object.keys(s.accounts).length === 0)
+  const key = conversation?.key
+
+  // In a narrow window a panel is a sheet that hides the chat, so it never opens on its own:
+  // not at start and not when another chat opens. The saved choice for wide windows stays.
+  useEffect(() => {
+    if (!narrow) return
+    const s = useStore.getState()
+    if (s.panelOpen) useStore.setState({ panelOpen: false })
+    if (s.side && s.side.type !== 'find') s.setSide(null)
+  }, [narrow, key])
+
+  if (!conversation) return noAccounts ? <FirstRun /> : <NothingOpen />
+  const panel = side ? (
+    <SidePanelHost side={side} conversation={conversation} />
+  ) : (
+    panelOpen && <ContactPanel key={`panel:${conversation.key}`} conversation={conversation} />
+  )
+  // Find stays next to the messages (the inbox steps aside); everything else becomes a sheet.
+  const sheet = narrow && panel && side?.type !== 'find'
+  const closeSheet = (): void => {
+    if (side) useStore.getState().setSide(null)
+    else useStore.setState({ panelOpen: false })
+  }
+  return (
+    <>
+      <Thread key={conversation.key} conversation={conversation}>
+        {sheet && (
+          <Sheet label={side ? 'Panel' : 'Details'} onClose={closeSheet}>
+            {panel}
+          </Sheet>
+        )}
+      </Thread>
+      {!sheet && panel}
+    </>
+  )
+}
+
+function FirstRun() {
+  return (
+    <main className="thread">
+      <div className="empty welcome">
+        <Logo size={52} />
+        <h2>Welcome to Atrium</h2>
+        <p>One calm inbox for all your chats. Connect your first account to get started.</p>
+        <button className="btn primary" onClick={() => useStore.getState().setView('add-account')}>
+          <Plus size={16} aria-hidden="true" /> Add an account
+        </button>
+      </div>
+    </main>
+  )
+}
+
+function NothingOpen() {
+  return (
+    <main className="thread">
+      <div className="empty">
+        <Logo size={44} />
+        <h2>Pick a conversation</h2>
+        <p>
+          Or press <span className="kbd">{formatShortcut(['mod', 'K'])}</span> to jump to anyone.
+        </p>
+      </div>
+    </main>
+  )
+}
+
+function Thread({ conversation, children }: { conversation: Convo; children?: ReactNode }) {
+  /** Chat shown on its own, or null for the merged timeline. */
+  const [lane, setLane] = useState<string | null>(null)
+  const [pickedChatId, setPickedChatId] = useState<string | null>(null)
+  const messagesByChat = useStore((s) => s.messages)
+  const activeLane = lane && conversation.chatIds.includes(lane) ? lane : null
+
+  const messages = useMemo(
+    () =>
+      mergeTimeline(
+        (activeLane ? [activeLane] : conversation.chatIds).map((id) => messagesByChat[id]),
+      ),
+    [activeLane, conversation.chatIds, messagesByChat],
+  )
+  const lastIncoming = messages.findLast((m) => !m.sender.is_me)?.chat_id
+  const picked = pickedChatId && conversation.chatIds.includes(pickedChatId) ? pickedChatId : null
+  const targetId = activeLane ?? picked ?? defaultChatId(conversation, lastIncoming)
+  const target = conversation.chats.find((c) => c.id === targetId) ?? conversation.chats[0]
+
+  return (
+    <main className="thread" aria-label={conversation.title}>
+      <Header conversation={conversation} lane={activeLane} onLane={setLane} />
+      <Notices accountId={target?.account_id} />
+      <Timeline
+        key={activeLane ?? 'all'}
+        conversation={conversation}
+        messages={messages}
+        merged={!activeLane}
+      />
+      {target && (
+        <Composer
+          conversation={conversation}
+          chat={target}
+          messages={messages}
+          canSwitch={!activeLane}
+          onSwitch={setPickedChatId}
+        />
+      )}
+      {children}
+    </main>
+  )
+}
+
+/** Lines above the messages for what is wrong: offline or a broken account. Requests and blocks are in the composer. */
+function Notices({ accountId }: { accountId?: string }) {
+  const online = useOnline()
+  const account = useStore((s) => (accountId ? s.accounts[accountId] : undefined))
+  const networks = useStore((s) => s.networks)
+  const { reconnectAccount, setView, showToast } = useStore.getState()
+  const level = account ? accountLevel(account) : 'ok'
+  const signIn = account?.state === 'bad_credentials' || account?.state === 'logged_out'
+
+  return (
+    <>
+      {!online && (
+        <div className="notice-bar warn" role="status">
+          You are offline. Messages you write wait here and go out when you are back.
+        </div>
+      )}
+      {online && account && level !== 'ok' && (
+        <div className={`notice-bar ${level}`} role="status">
+          <span className="truncate">
+            {level === 'syncing'
+              ? `${networkInfo(networks, account.network).name} is connecting…`
+              : accountStatusText(account, networkInfo(networks, account.network).name, Date.now())}
+          </span>
+          {level === 'warn' && (
+            <button
+              className="link-btn"
+              onClick={() =>
+                signIn
+                  ? setView('add-account')
+                  : void reconnectAccount(account.id).catch(() =>
+                      showToast('Could not reconnect', { tone: 'error' }),
+                    )
+              }
+            >
+              {signIn ? 'Sign in' : 'Reconnect'}
+            </button>
+          )}
+        </div>
+      )}
+    </>
+  )
+}
+
+function useSubtitle(conversation: Convo): string {
+  const networks = useStore((s) => s.networks)
+  const accounts = useStore((s) => s.accounts)
+  const typing = useStore((s) => {
+    const id = conversation.chatIds.find((chatId) => s.typing[chatId])
+    return id ? s.typing[id]?.senderName : undefined
+  })
+  const group = conversation.kind !== 'dm'
+  const primary = conversation.chats[0]
+  const { people } = useMembers(
+    group && conversation.chats.length === 1 ? (primary?.id ?? null) : null,
+  )
+  const names = conversation.networks.map((id) => networkInfo(networks, id).name)
+  if (typing) return group ? `${typing} is typing…` : 'typing…'
+  if (conversation.chats.length > 1) return `${joinNames(names)}, merged`
+  const kind = { dm: '', group: 'Group on ', channel: 'Channel on ' }[conversation.kind]
+  const account = accounts[primary?.account_id ?? '']
+  const sameNetwork = Object.values(accounts).filter((a) => a.network === account?.network).length
+  const via = sameNetwork > 1 && account ? ` · ${accountLabel(account)}` : ''
+  const count = people ? ` · ${people.length} ${people.length === 1 ? 'member' : 'members'}` : ''
+  return `${kind}${names[0] ?? ''}${via}${count}`
+}
+
+interface HeaderProps {
+  conversation: Convo
+  lane: string | null
+  onLane: (chatId: string | null) => void
+}
+
+function Tip({ text, children }: { text: string; children: React.ReactNode }) {
+  return (
+    <span className="tip" data-tip={text}>
+      {children}
+    </span>
+  )
+}
+
+function keyHint(id: HotkeyId, custom: Record<string, string>): string {
+  const combo = showCombo(keysOf(id, custom))
+  return combo ? ` (${combo})` : ''
+}
+
+function Header({ conversation, lane, onLane }: HeaderProps) {
+  const panelOpen = useStore((s) => s.panelOpen)
+  const side = useStore((s) => s.side)
+  const solo = useStore((s) => s.soloKey !== null)
+  const hotkeys = useStore((s) => s.prefs.hotkeys)
+  const incognito = useStore((s) => !privacyOf(s.prefs, conversation.key).receipts)
+  const subtitle = useSubtitle(conversation)
+  const { archive, unarchive, setPanelOpen, setSide, toggleIncognito, openDialog } =
+    useStore.getState()
+  const title = conversation.title || 'Unnamed chat'
+  const details = panelOpen && !side
+  const showDetails = (): void => setPanelOpen(true)
+
+  return (
+    <header className="chat-head">
+      <button className="chat-who" onClick={showDetails} aria-label={`Details of ${title}`}>
+        <Avatar
+          name={title}
+          seed={conversation.contactId ?? conversation.key}
+          url={conversation.avatarUrl}
+          size={36}
+        />
+        <span className="chat-title">
+          <h2 className="truncate">{title}</h2>
+          <span className="truncate">{subtitle}</span>
+        </span>
+      </button>
+      {conversation.chats.length > 1 && (
+        <div className="segmented lanes" role="group" aria-label="Show messages from">
+          <button aria-pressed={!lane} onClick={() => onLane(null)}>
+            All
+          </button>
+          {conversation.chats.map((chat) => (
+            <LaneButton
+              key={chat.id}
+              network={chat.network}
+              pressed={lane === chat.id}
+              onClick={() => onLane(chat.id)}
+            />
+          ))}
+        </div>
+      )}
+      <div className="chat-actions">
+        <Tip
+          text={
+            incognito
+              ? 'Reading privately: others do not see that you read this. Click to turn off.'
+              : 'Read privately: others do not see that you read this'
+          }
+        >
+          <button
+            className={`icon-btn incognito ${incognito ? 'on' : ''}`}
+            aria-label="Read privately"
+            aria-pressed={incognito}
+            onClick={() => toggleIncognito(conversation.key)}
+          >
+            {incognito ? <EyeOff size={18} /> : <Eye size={18} />}
+            {incognito && <span className="incognito-label">Private</span>}
+          </button>
+        </Tip>
+        <Tip text={`Search in chat${keyHint('find', hotkeys)}`}>
+          <button
+            className="icon-btn"
+            aria-label="Search in chat"
+            aria-pressed={side?.type === 'find'}
+            onClick={() => setSide(side?.type === 'find' ? null : { type: 'find' })}
+          >
+            <Search size={18} />
+          </button>
+        </Tip>
+        <Tip text={`Remind me later${keyHint('later', hotkeys)}`}>
+          <button
+            className="icon-btn"
+            aria-label="Remind me later"
+            onClick={() => openDialog({ type: 'snooze', key: conversation.key })}
+          >
+            <Clock size={18} />
+          </button>
+        </Tip>
+        <Tip
+          text={conversation.archived ? 'Move to inbox' : `Archive${keyHint('archive', hotkeys)}`}
+        >
+          {conversation.archived ? (
+            <button
+              className="icon-btn"
+              aria-label="Move to inbox"
+              onClick={() => unarchive(conversation.key)}
+            >
+              <ArchiveRestore size={18} />
+            </button>
+          ) : (
+            <button
+              className="icon-btn"
+              aria-label="Archive"
+              onClick={() => archive(conversation.key)}
+            >
+              <Archive size={18} />
+            </button>
+          )}
+        </Tip>
+        <Tip text={`${details ? 'Hide' : 'Show'} details${keyHint('panel', hotkeys)}`}>
+          <button
+            className="icon-btn"
+            aria-label="Details"
+            aria-pressed={details}
+            onClick={() => (details ? setPanelOpen(false) : showDetails())}
+          >
+            <PanelRight size={18} />
+          </button>
+        </Tip>
+        <Popover
+          label="More actions"
+          align="end"
+          trigger={(p) => (
+            <button className="icon-btn" aria-label="More actions" {...p}>
+              <MoreHorizontal size={18} />
+            </button>
+          )}
+        >
+          {(close) => <ChatMenu conversation={conversation} close={close} />}
+        </Popover>
+      </div>
+      {solo && <span className="sr-only">{title}</span>}
+    </header>
+  )
+}
+
+function LaneButton(props: { network: string; pressed: boolean; onClick: () => void }) {
+  const { name } = useNetwork(props.network)
+  return (
+    <button
+      className="lane"
+      aria-pressed={props.pressed}
+      aria-label={`${name} only`}
+      title={name}
+      onClick={props.onClick}
+    >
+      <NetworkBadge id={props.network} size={16} />
+    </button>
+  )
+}

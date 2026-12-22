@@ -1,0 +1,451 @@
+import { getClient } from '@/api/session'
+import type { Chat, ChatPatch } from '@/api/types'
+import { newTxnId } from '@/lib/id'
+import { privacyOf } from '@/lib/prefs'
+import { formatWake } from '@/lib/time'
+import { omit, upsertMessages } from './reducers'
+import {
+  conversationByKey,
+  conversationKeyOfChat,
+  mergeTimeline,
+  visibleConversations,
+} from './selectors'
+import type { Conversation } from '@/lib/merge'
+import type { Get, Set } from './slice'
+import type { Actions } from './types'
+
+type ConversationActions = Pick<
+  Actions,
+  | 'openConversation'
+  | 'openChat'
+  | 'openMessage'
+  | 'clearHighlight'
+  | 'adoptChats'
+  | 'loadTimeline'
+  | 'loadOlder'
+  | 'markConversationRead'
+  | 'loadReceipts'
+  | 'openReminder'
+  | 'archive'
+  | 'unarchive'
+  | 'togglePin'
+  | 'snooze'
+  | 'unsnooze'
+  | 'markUnread'
+  | 'toggleMute'
+  | 'toggleLowPriority'
+  | 'archiveRead'
+  | 'setLabels'
+  | 'changeChat'
+  | 'removeChat'
+  | 'saveReminder'
+  | 'patchChats'
+>
+
+const PAGE = 50
+/** Paging back to a search hit: big pages, with a ceiling so it always ends. */
+const SEEK_PAGE = 200
+const SEEK_PAGES = 50
+function applyPatch(chat: Chat, patch: ChatPatch): Chat {
+  return { ...chat, ...patch }
+}
+
+export function createConversationActions(set: Set, get: Get): ConversationActions {
+  const targetKey = (key?: string): string | null => key ?? get().cursorKey ?? get().activeKey
+  const target = (key?: string): Conversation | null => {
+    const k = targetKey(key)
+    return k ? conversationByKey(get(), k, Date.now()) : null
+  }
+
+  /** After a conversation leaves the current list, open the neighbouring one. */
+  function advanceFrom(key: string, before: string[]): void {
+    const index = before.indexOf(key)
+    const next = before[index + 1] ?? before[index - 1] ?? null
+    const wasActive = get().activeKey === key
+    set({ cursorKey: next })
+    if (wasActive) {
+      if (next) get().openConversation(next)
+      else set({ activeKey: null })
+    }
+  }
+
+  return {
+    openConversation(key, how) {
+      const previous = get().activeKey
+      if (how !== 'history' && previous && previous !== key) {
+        set((s) => ({ back: [...s.back, previous].slice(-50), ahead: [] }))
+      }
+      const reopened = get().activeKey === key
+      const unread = conversationByKey(get(), key, Date.now())?.unread ?? 0
+      set({
+        activeKey: key,
+        openedUnread: reopened && unread === 0 ? get().openedUnread : unread,
+        highlightId: null,
+        cursorKey: key,
+        view: 'inbox',
+        replyTo: null,
+        editing: null,
+        dialog: null,
+        // Files follow you from chat to chat; a search stays while its own hit is opened.
+        side:
+          get().side?.type === 'files' || (get().side?.type === 'find' && previous === key)
+            ? get().side
+            : null,
+      })
+      void get().loadTimeline(key)
+      get().markConversationRead(key)
+    },
+
+    async openReminder(reminder) {
+      if (reminder.message_id) {
+        await get().openMessage({ id: reminder.message_id, chat_id: reminder.chat_id })
+      } else {
+        get().openChat(reminder.chat_id)
+      }
+    },
+
+    loadReceipts(chatIds) {
+      for (const id of chatIds) {
+        void getClient()
+          .receipts(id)
+          .then((list) =>
+            set((s) => ({
+              receipts: {
+                ...s.receipts,
+                [id]: Object.fromEntries(list.map((r) => [r.person_id, r])),
+              },
+            })),
+          )
+          .catch(() => undefined)
+      }
+    },
+
+    openChat(chatId) {
+      const key = conversationKeyOfChat(get(), chatId)
+      if (!key) return
+      const filter = get().networkFilter
+      if (filter && get().chats[chatId]?.network !== filter) set({ networkFilter: null })
+      get().openConversation(key)
+    },
+
+    async openMessage(message) {
+      get().openChat(message.chat_id)
+      const key = get().activeKey
+      const conversation = key ? conversationByKey(get(), key, Date.now()) : null
+      if (!key || !conversation) return
+      const has = (): boolean =>
+        get().messages[message.chat_id]?.some((m) => m.id === message.id) ?? false
+      let before: number | undefined
+      try {
+        for (let page = 0; page < SEEK_PAGES && !has(); page += 1) {
+          const result = await getClient().messages({
+            chatIds: conversation.chatIds,
+            before,
+            limit: SEEK_PAGE,
+          })
+          if (get().activeKey !== key) return
+          set((s) => ({
+            messages: upsertMessages(s.messages, result.messages),
+            timelines: {
+              ...s.timelines,
+              [key]: { status: 'ready', hasMore: result.has_more, loadingMore: false },
+            },
+          }))
+          before = result.messages[0]?.timestamp
+          if (!result.has_more || before === undefined) break
+        }
+      } catch {
+        get().showToast('Could not load that message', { tone: 'error' })
+        return
+      }
+      if (has()) set({ highlightId: message.id })
+    },
+
+    clearHighlight: () => set({ highlightId: null }),
+
+    adoptChats(chats) {
+      set((s) => {
+        const missing = chats.filter((c) => !s.chats[c.id])
+        if (missing.length === 0) return s
+        return { chats: { ...Object.fromEntries(missing.map((c) => [c.id, c])), ...s.chats } }
+      })
+    },
+
+    async loadTimeline(key) {
+      const conversation = conversationByKey(get(), key, Date.now())
+      if (!conversation) return
+      const existing = get().timelines[key]
+      if (existing?.status === 'loading') return
+      set((s) => ({
+        timelines: {
+          ...s.timelines,
+          [key]: {
+            status: existing?.status === 'ready' ? 'ready' : 'loading',
+            hasMore: existing?.hasMore ?? false,
+            loadingMore: false,
+          },
+        },
+      }))
+      try {
+        const page = await getClient().messages({ chatIds: conversation.chatIds, limit: PAGE })
+        set((s) => ({
+          messages: upsertMessages(s.messages, page.messages),
+          timelines: {
+            ...s.timelines,
+            [key]: {
+              status: 'ready',
+              hasMore: existing?.status === 'ready' ? existing.hasMore : page.has_more,
+              loadingMore: false,
+            },
+          },
+        }))
+      } catch {
+        set((s) => ({
+          timelines: {
+            ...s.timelines,
+            [key]: { status: 'error', hasMore: false, loadingMore: false },
+          },
+        }))
+      }
+    },
+
+    async loadOlder(key) {
+      const meta = get().timelines[key]
+      const conversation = conversationByKey(get(), key, Date.now())
+      if (!meta || !conversation || !meta.hasMore || meta.loadingMore) return
+      const loaded = mergeTimeline(conversation.chatIds.map((id) => get().messages[id]))
+      const oldest = loaded.find((m) => !m.id.startsWith('pending:'))
+      if (!oldest) return
+      set((s) => ({ timelines: { ...s.timelines, [key]: { ...meta, loadingMore: true } } }))
+      try {
+        const page = await getClient().messages({
+          chatIds: conversation.chatIds,
+          before: oldest.timestamp,
+          limit: PAGE,
+        })
+        set((s) => ({
+          messages: upsertMessages(s.messages, page.messages),
+          timelines: {
+            ...s.timelines,
+            [key]: { status: 'ready', hasMore: page.has_more, loadingMore: false },
+          },
+        }))
+      } catch {
+        set((s) => ({ timelines: { ...s.timelines, [key]: { ...meta, loadingMore: false } } }))
+      }
+    },
+
+    markConversationRead(key) {
+      const conversation = conversationByKey(get(), key, Date.now())
+      if (!conversation) return
+      const unread = conversation.chats.filter((c) => c.unread_count > 0 || c.mentions > 0)
+      if (unread.length === 0) return
+      set((s) => {
+        const chats = { ...s.chats }
+        for (const chat of unread) chats[chat.id] = { ...chat, unread_count: 0, mentions: 0 }
+        return { chats }
+      })
+      for (const chat of unread)
+        void getClient()
+          .markRead(chat.id, privacyOf(get().prefs, key).receipts)
+          .catch(() => undefined)
+    },
+
+    async patchChats(chatIds, patch) {
+      const before = get().chats
+      set((s) => {
+        const chats = { ...s.chats }
+        for (const id of chatIds) {
+          const chat = chats[id]
+          if (chat) chats[id] = applyPatch(chat, patch)
+        }
+        return { chats }
+      })
+      const failed: string[] = []
+      if (chatIds.length > 1) {
+        // One request for the lot (the core takes up to 5,000): archiving a thousand chats
+        // used to be a thousand requests.
+        for (let from = 0; from < chatIds.length; from += 5000) {
+          const part = chatIds.slice(from, from + 5000)
+          try {
+            const { results } = await getClient().patchChats(part, patch)
+            for (const r of results) if (!r.ok) failed.push(r.id)
+          } catch {
+            failed.push(...part)
+          }
+        }
+      } else {
+        for (const id of chatIds) {
+          try {
+            await getClient().patchChat(id, patch)
+          } catch {
+            failed.push(id)
+          }
+        }
+      }
+      if (failed.length === 0) return
+      set((s) => {
+        const chats = { ...s.chats }
+        for (const id of failed) if (before[id]) chats[id] = before[id]
+        return { chats }
+      })
+      get().showToast(
+        failed.length === chatIds.length
+          ? 'That did not go through. Nothing was changed.'
+          : `${failed.length} of ${chatIds.length} chats could not be changed.`,
+        { tone: 'error' },
+      )
+    },
+
+    archive(key) {
+      const conversation = target(key)
+      if (!conversation || conversation.archived) return
+      const k = conversation.key
+      const order = visibleConversations(get(), Date.now()).map((c) => c.key)
+      void get().patchChats(conversation.chatIds, { archived: true })
+      advanceFrom(k, order)
+      get().showToast(`Archived ${conversation.title}`, {
+        undo: () => void get().patchChats(conversation.chatIds, { archived: false }),
+      })
+    },
+
+    unarchive(key) {
+      const conversation = target(key)
+      if (conversation) void get().patchChats(conversation.chatIds, { archived: false })
+    },
+
+    togglePin(key) {
+      const conversation = target(key)
+      if (conversation)
+        void get().patchChats(conversation.chatIds, { pinned: !conversation.pinned })
+    },
+
+    snooze(until, key) {
+      const conversation = target(key)
+      if (!conversation) return
+      const k = conversation.key
+      const order = visibleConversations(get(), Date.now()).map((c) => c.key)
+      set({ dialog: null })
+      void get().patchChats(conversation.chatIds, { snoozed_until: until })
+      advanceFrom(k, order)
+      get().showToast(`${conversation.title} comes back ${formatWake(until, Date.now())}`, {
+        undo: () => void get().patchChats(conversation.chatIds, { snoozed_until: null }),
+      })
+    },
+
+    unsnooze(key) {
+      const conversation = target(key)
+      if (conversation) void get().patchChats(conversation.chatIds, { snoozed_until: null })
+    },
+
+    markUnread(key) {
+      const conversation = target(key)
+      const chat = conversation?.chats[0]
+      if (!conversation || !chat) return
+      set((s) => ({
+        chats: { ...s.chats, [chat.id]: { ...chat, unread_count: Math.max(1, chat.unread_count) } },
+        activeKey: s.activeKey === conversation.key ? null : s.activeKey,
+      }))
+      void getClient()
+        .markUnread(chat.id)
+        .catch(() => undefined)
+    },
+
+    toggleMute(key) {
+      const conversation = target(key)
+      if (!conversation) return
+      void get().patchChats(conversation.chatIds, { muted_until: conversation.muted ? null : -1 })
+    },
+
+    toggleLowPriority(key) {
+      const c = target(key)
+      if (!c) return
+      const low = !c.lowPriority
+      void get().patchChats(c.chatIds, { low_priority: low })
+      get().showToast(
+        low ? `${c.title} moved to low priority` : `${c.title} is back in the inbox`,
+        {
+          undo: () => void get().patchChats(c.chatIds, { low_priority: !low }),
+        },
+      )
+    },
+
+    archiveRead() {
+      const read = visibleConversations(get(), Date.now()).filter(
+        (c) => c.unread === 0 && !c.pinned && !get().drafts[c.key],
+      )
+      if (read.length === 0) {
+        get().showToast('There is nothing to archive')
+        return
+      }
+      const ids = read.flatMap((c) => c.chatIds)
+      void get().patchChats(ids, { archived: true })
+      get().showToast(`Archived ${read.length} ${read.length === 1 ? 'chat' : 'chats'}`, {
+        undo: () => void get().patchChats(ids, { archived: false }),
+      })
+    },
+
+    async setLabels(key, labels) {
+      const c = target(key)
+      if (!c) return
+      set((s) => ({
+        chats: {
+          ...s.chats,
+          ...Object.fromEntries(c.chatIds.map((id) => [id, { ...(s.chats[id] as Chat), labels }])),
+        },
+      }))
+      try {
+        await Promise.all(c.chatIds.map((id) => getClient().setChatLabels(id, labels)))
+      } catch {
+        set((s) => ({
+          chats: { ...s.chats, ...Object.fromEntries(c.chats.map((x) => [x.id, x])) },
+        }))
+        get().showToast('Could not change the labels', { tone: 'error' })
+      }
+    },
+
+    async changeChat(run, done) {
+      try {
+        const chat = await run
+        set((s) => ({ chats: { ...s.chats, [chat.id]: chat } }))
+        if (done) get().showToast(done)
+        return true
+      } catch (error) {
+        get().showToast(error instanceof Error ? error.message : 'That did not work', {
+          tone: 'error',
+        })
+        return false
+      }
+    },
+
+    async removeChat(run, chatId, done) {
+      try {
+        await run
+        const key = conversationKeyOfChat(get(), chatId)
+        set((s) => ({
+          chats: omit(s.chats, chatId),
+          activeKey: s.activeKey === key ? null : s.activeKey,
+        }))
+        get().showToast(done)
+      } catch (error) {
+        get().showToast(error instanceof Error ? error.message : 'That did not work', {
+          tone: 'error',
+        })
+      }
+    },
+
+    async saveReminder(reminder) {
+      try {
+        const saved = await getClient().saveReminder(reminder.id ?? newTxnId(), reminder)
+        set((s) => ({ dialog: null, reminders: { ...s.reminders, [saved.id]: saved } }))
+        get().showToast(
+          `Reminder set for ${formatWake(saved.at, Date.now()).replace(/^at |^on /, '')}`,
+        )
+      } catch (error) {
+        get().showToast(error instanceof Error ? error.message : 'Could not set the reminder', {
+          tone: 'error',
+        })
+      }
+    },
+  }
+}

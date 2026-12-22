@@ -1,0 +1,482 @@
+// Package store is Atrium's own database: the network-neutral domain model
+// (accounts, contacts, chats, messages) plus full-text search. Each bridge
+// keeps its protocol state in its own database; this one only holds what
+// the UI shows. All writes go through one connection, reads use a small
+// read-only pool, so the UI never waits behind a long backfill transaction.
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"net/url"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	_ "modernc.org/sqlite" // pure-Go SQLite driver, registered as "sqlite"
+
+	"github.com/IAMichan/atrium/core/internal/events"
+	"github.com/IAMichan/atrium/core/internal/model"
+)
+
+// ErrNotFound is returned when a row does not exist.
+var ErrNotFound = errors.New("not found")
+
+type Store struct {
+	w   *sql.DB
+	r   *sql.DB
+	hub *events.Hub
+
+	// tsIndex is set once messages_ts exists (see buildIndexes); searches
+	// that walk messages newest first need it.
+	tsIndex atomic.Bool
+	cancel  context.CancelFunc
+	bg      sync.WaitGroup
+	// known chats, so a message does not cost a write just to make sure its
+	// chat exists. Emptied whenever a chat can disappear.
+	chats sync.Map
+	// last time an account was touched, to write that at most once a second.
+	touched sync.Map
+}
+
+// dsn builds the connection string. Pragmas, and why:
+//   - WAL: readers never wait for the writer and the writer never waits for readers.
+//   - synchronous=NORMAL: in WAL mode a commit survives an application crash and
+//     only the last commits of a power cut can be lost, which the bridges
+//     re-deliver; FULL would add an fsync to every message.
+//   - wal_autocheckpoint: checkpoint (an fsync) every 8,000 pages instead of
+//     every 1,000, so a burst or backfill does not stall on it all the time;
+//     journal_size_limit gives the space back afterwards.
+//   - cache_size: pages stay in memory between queries (the default is 2 MB).
+//   - mmap_size: readers map the file, which the OS shares between all of them.
+//   - temp_store=MEMORY: sorts and temp tables never touch the disk.
+func dsn(path string, readOnly bool) string {
+	q := url.Values{}
+	q.Add("_pragma", "foreign_keys(1)")
+	q.Add("_pragma", "journal_mode(WAL)")
+	q.Add("_pragma", "synchronous(NORMAL)")
+	q.Add("_pragma", "busy_timeout(5000)")
+	q.Add("_pragma", "temp_store(MEMORY)")
+	if readOnly {
+		q.Add("_pragma", "query_only(1)")
+		q.Add("_pragma", "cache_size(-16384)")
+		q.Add("_pragma", "mmap_size(268435456)")
+	} else {
+		q.Add("_pragma", "cache_size(-32768)")
+		q.Add("_pragma", "wal_autocheckpoint(8000)")
+		q.Add("_pragma", "journal_size_limit(67108864)")
+	}
+	return "file:" + path + "?" + q.Encode()
+}
+
+// Open opens (and migrates) the database at path. Indexes that take long to
+// build on a big database are built in the background afterwards.
+func Open(ctx context.Context, path string, hub *events.Hub) (*Store, error) {
+	w, err := sql.Open(driverName, dsn(path, false))
+	if err != nil {
+		return nil, err
+	}
+	w.SetMaxOpenConns(1)
+	w.SetMaxIdleConns(1)
+	if err = migrate(ctx, w); err != nil {
+		_ = w.Close()
+		return nil, fmt.Errorf("migrate: %w", err)
+	}
+	r, err := sql.Open(driverName, dsn(path, true))
+	if err != nil {
+		_ = w.Close()
+		return nil, err
+	}
+	// Keep all four connections: opening one costs more than the query it serves.
+	r.SetMaxOpenConns(4)
+	r.SetMaxIdleConns(4)
+	r.SetConnMaxLifetime(0)
+	s := &Store{w: w, r: r, hub: hub}
+	// A message that was being sent when the program ended may or may not have gone out.
+	// It is never sent again by itself; the person decides (see ScheduledInterrupted).
+	_, _ = w.ExecContext(ctx, `UPDATE scheduled SET error = ? WHERE error = ?`, ScheduledInterrupted, ScheduledSending)
+	s.startBackground()
+	return s, nil
+}
+
+func (s *Store) Close() error {
+	if s.cancel != nil {
+		s.cancel()
+	}
+	s.bg.Wait()
+	return errors.Join(s.r.Close(), s.w.Close())
+}
+
+// slowIndexes are built after start: on a database with hundreds of
+// thousands of messages each takes seconds, which must not delay the API.
+// Every one is optional: queries that could use it also work without.
+var slowIndexes = []struct{ name, ddl string }{
+	{"messages_ts", `CREATE INDEX IF NOT EXISTS messages_ts ON messages(ts)`},
+	{"messages_txn", `CREATE INDEX IF NOT EXISTS messages_txn ON messages(chat_id, client_txn_id) WHERE client_txn_id <> ''`},
+}
+
+func (s *Store) startBackground() {
+	var have int
+	_ = s.w.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = 'messages_ts'`).Scan(&have)
+	s.tsIndex.Store(have == 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	s.cancel = cancel
+	s.bg.Add(1)
+	go func() {
+		defer s.bg.Done()
+		for _, ix := range slowIndexes {
+			if ctx.Err() != nil {
+				return
+			}
+			if _, err := s.w.ExecContext(ctx, ix.ddl); err != nil {
+				return
+			}
+			if ix.name == "messages_ts" {
+				s.tsIndex.Store(true)
+			}
+		}
+		_, _ = s.w.ExecContext(ctx, `PRAGMA optimize`)
+	}()
+}
+
+func (s *Store) emit(typ string, data any) {
+	if s.hub != nil {
+		s.hub.Publish(typ, data)
+	}
+}
+
+func now() int64 { return time.Now().UnixMilli() }
+
+func b2i(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func nullStr(s string) sql.NullString { return sql.NullString{String: s, Valid: s != ""} }
+
+func nullInt(v int64) sql.NullInt64 { return sql.NullInt64{Int64: v, Valid: v != 0} }
+
+var migrations = []string{
+	`
+CREATE TABLE accounts (
+	id            TEXT PRIMARY KEY,
+	network       TEXT NOT NULL,
+	display_name  TEXT NOT NULL DEFAULT '',
+	handle        TEXT NOT NULL DEFAULT '',
+	avatar        TEXT NOT NULL DEFAULT '',
+	state         TEXT NOT NULL DEFAULT 'unknown',
+	state_message TEXT NOT NULL DEFAULT '',
+	last_event_at INTEGER NOT NULL DEFAULT 0,
+	created_at    INTEGER NOT NULL
+);
+
+CREATE TABLE contacts (
+	id           TEXT PRIMARY KEY,
+	display_name TEXT NOT NULL DEFAULT '',
+	avatar       TEXT NOT NULL DEFAULT '',
+	name_locked  INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE identities (
+	network    TEXT NOT NULL,
+	remote_id  TEXT NOT NULL,
+	account_id TEXT NOT NULL DEFAULT '',
+	contact_id TEXT NOT NULL REFERENCES contacts(id),
+	name       TEXT NOT NULL DEFAULT '',
+	handle     TEXT NOT NULL DEFAULT '',
+	avatar     TEXT NOT NULL DEFAULT '',
+	is_self    INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (network, remote_id)
+);
+CREATE INDEX identities_contact ON identities(contact_id);
+
+CREATE TABLE chats (
+	id               TEXT PRIMARY KEY,
+	room_id          TEXT NOT NULL UNIQUE,
+	account_id       TEXT NOT NULL DEFAULT '',
+	network          TEXT NOT NULL DEFAULT '',
+	kind             TEXT NOT NULL DEFAULT 'group',
+	title            TEXT NOT NULL DEFAULT '',
+	avatar           TEXT NOT NULL DEFAULT '',
+	other_remote_id  TEXT NOT NULL DEFAULT '',
+	unread_count     INTEGER NOT NULL DEFAULT 0,
+	mentions         INTEGER NOT NULL DEFAULT 0,
+	last_activity_at INTEGER NOT NULL DEFAULT 0,
+	archived         INTEGER NOT NULL DEFAULT 0,
+	pinned           INTEGER NOT NULL DEFAULT 0,
+	muted_until      INTEGER,
+	snoozed_until    INTEGER,
+	hidden           INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX chats_activity ON chats(hidden, archived, last_activity_at DESC);
+
+CREATE TABLE messages (
+	id            TEXT PRIMARY KEY,
+	chat_id       TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+	sender_id     TEXT NOT NULL DEFAULT '',
+	sender_name   TEXT NOT NULL DEFAULT '',
+	is_me         INTEGER NOT NULL DEFAULT 0,
+	ts            INTEGER NOT NULL,
+	kind          TEXT NOT NULL DEFAULT 'text',
+	text          TEXT NOT NULL DEFAULT '',
+	html          TEXT NOT NULL DEFAULT '',
+	attachments   TEXT NOT NULL DEFAULT '[]',
+	reply_to_id   TEXT NOT NULL DEFAULT '',
+	edited_at     INTEGER NOT NULL DEFAULT 0,
+	deleted       INTEGER NOT NULL DEFAULT 0,
+	status        TEXT NOT NULL DEFAULT 'sent',
+	error         TEXT NOT NULL DEFAULT '',
+	client_txn_id TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX messages_chat_ts ON messages(chat_id, ts);
+
+CREATE TABLE reactions (
+	event_id    TEXT PRIMARY KEY,
+	message_id  TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+	sender_id   TEXT NOT NULL,
+	sender_name TEXT NOT NULL DEFAULT '',
+	is_me       INTEGER NOT NULL DEFAULT 0,
+	key         TEXT NOT NULL,
+	ts          INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX reactions_message ON reactions(message_id);
+
+CREATE VIRTUAL TABLE messages_fts USING fts5(
+	text, content='messages', content_rowid='rowid', tokenize='unicode61 remove_diacritics 2'
+);
+CREATE TRIGGER messages_ai AFTER INSERT ON messages BEGIN
+	INSERT INTO messages_fts(rowid, text) VALUES (new.rowid, new.text);
+END;
+CREATE TRIGGER messages_ad AFTER DELETE ON messages BEGIN
+	INSERT INTO messages_fts(messages_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
+END;
+CREATE TRIGGER messages_au AFTER UPDATE OF text ON messages BEGIN
+	INSERT INTO messages_fts(messages_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
+	INSERT INTO messages_fts(rowid, text) VALUES (new.rowid, new.text);
+END;
+
+CREATE TABLE media (
+	id     TEXT PRIMARY KEY,
+	mime   TEXT NOT NULL DEFAULT 'application/octet-stream',
+	name   TEXT NOT NULL DEFAULT '',
+	size   INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE mx_rooms (
+	room_id TEXT PRIMARY KEY,
+	state   TEXT NOT NULL
+);
+
+CREATE TABLE dismissed_suggestions (
+	id TEXT PRIMARY KEY
+);
+`,
+	`
+ALTER TABLE chats ADD COLUMN low_priority INTEGER NOT NULL DEFAULT 0;
+
+CREATE TABLE scheduled (
+	id              TEXT PRIMARY KEY,
+	chat_id         TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+	text            TEXT NOT NULL,
+	reply_to_id     TEXT NOT NULL DEFAULT '',
+	send_at         INTEGER NOT NULL,
+	cancel_on_reply INTEGER NOT NULL DEFAULT 0,
+	created_at      INTEGER NOT NULL,
+	error           TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX scheduled_send_at ON scheduled(send_at);
+`,
+	`
+ALTER TABLE scheduled ADD COLUMN thread_root TEXT NOT NULL DEFAULT '';
+ALTER TABLE scheduled ADD COLUMN mentions TEXT NOT NULL DEFAULT '';
+ALTER TABLE chats ADD COLUMN caps TEXT NOT NULL DEFAULT '';
+ALTER TABLE chats ADD COLUMN custom_title TEXT NOT NULL DEFAULT '';
+ALTER TABLE chats ADD COLUMN mentions_only INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE chats ADD COLUMN request INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE chats ADD COLUMN blocked INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE chats ADD COLUMN disappearing INTEGER NOT NULL DEFAULT 0;
+
+ALTER TABLE messages ADD COLUMN extra TEXT NOT NULL DEFAULT '';
+ALTER TABLE messages ADD COLUMN thread_root TEXT NOT NULL DEFAULT '';
+ALTER TABLE messages ADD COLUMN bookmarked_at INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX messages_thread ON messages(thread_root) WHERE thread_root <> '';
+CREATE INDEX messages_bookmarked ON messages(bookmarked_at) WHERE bookmarked_at > 0;
+
+CREATE TABLE message_edits (
+	message_id  TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+	text        TEXT NOT NULL,
+	replaced_at INTEGER NOT NULL
+);
+CREATE INDEX message_edits_message ON message_edits(message_id);
+
+CREATE TABLE poll_votes (
+	message_id  TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+	sender_id   TEXT NOT NULL,
+	sender_name TEXT NOT NULL DEFAULT '',
+	is_me       INTEGER NOT NULL DEFAULT 0,
+	answers     TEXT NOT NULL DEFAULT '[]',
+	ts          INTEGER NOT NULL,
+	PRIMARY KEY (message_id, sender_id)
+);
+
+CREATE TABLE receipts (
+	chat_id   TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+	person_id TEXT NOT NULL,
+	ts        INTEGER NOT NULL,
+	PRIMARY KEY (chat_id, person_id)
+);
+
+CREATE TABLE labels (
+	id              TEXT PRIMARY KEY,
+	name            TEXT NOT NULL,
+	color           TEXT NOT NULL DEFAULT '',
+	icon            TEXT NOT NULL DEFAULT '',
+	position        INTEGER NOT NULL DEFAULT 0,
+	hide_from_inbox INTEGER NOT NULL DEFAULT 0,
+	hours           TEXT NOT NULL DEFAULT '',
+	snoozed_until   INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE chat_labels (
+	chat_id  TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+	label_id TEXT NOT NULL REFERENCES labels(id) ON DELETE CASCADE,
+	PRIMARY KEY (chat_id, label_id)
+);
+
+CREATE TABLE reminders (
+	id          TEXT PRIMARY KEY,
+	chat_id     TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+	message_id  TEXT NOT NULL DEFAULT '',
+	note        TEXT NOT NULL DEFAULT '',
+	at          INTEGER NOT NULL,
+	if_no_reply INTEGER NOT NULL DEFAULT 0,
+	created_at  INTEGER NOT NULL
+);
+`,
+	// Indexes found with EXPLAIN QUERY PLAN (docs/performance.md). All of them
+	// are on small tables, so this is quick even on a large database, and
+	// IF NOT EXISTS keeps it safe to run again.
+	`
+CREATE INDEX IF NOT EXISTS chats_order ON chats(hidden, archived, pinned DESC, last_activity_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS chats_snoozed ON chats(snoozed_until) WHERE snoozed_until IS NOT NULL;
+CREATE INDEX IF NOT EXISTS chats_account ON chats(account_id);
+CREATE INDEX IF NOT EXISTS contacts_name ON contacts(display_name COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS scheduled_chat ON scheduled(chat_id);
+CREATE INDEX IF NOT EXISTS reminders_chat ON reminders(chat_id);
+CREATE INDEX IF NOT EXISTS reminders_at ON reminders(at);
+`,
+	// Announcements that are recorded together with the change they belong to and sent after it.
+	`
+CREATE TABLE IF NOT EXISTS pending_events (
+	id         INTEGER PRIMARY KEY AUTOINCREMENT,
+	type       TEXT NOT NULL,
+	data       TEXT NOT NULL,
+	created_at INTEGER NOT NULL
+);
+`,
+	// A read-only flag on chats and an own name for an account.
+	`
+ALTER TABLE chats ADD COLUMN read_only INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE accounts ADD COLUMN custom_name TEXT NOT NULL DEFAULT '';
+`,
+	// Found by the query plan test: loading the identities of a page of contacts scanned the table.
+	`
+CREATE INDEX IF NOT EXISTS identities_contact ON identities(contact_id);
+`,
+}
+
+func migrate(ctx context.Context, db *sql.DB) error {
+	var v int
+	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v); err != nil {
+		return err
+	}
+	if v > len(migrations) {
+		// A downgrade: the file has tables and columns this program does not know. Running on
+		// would lose or garble data, so stop and say what to do.
+		return fmt.Errorf("this database was made by a newer version of Atrium (schema %d, this version knows %d): update Atrium instead of opening it with this version", v, len(migrations))
+	}
+	for i := v; i < len(migrations); i++ {
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, migrations[i]); err != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("migration %d: %w", i+1, err)
+		}
+		if _, err = tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", i+1)); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+		if err = tx.Commit(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// --- media metadata ---------------------------------------------------------
+
+type MediaMeta struct {
+	ID   string
+	Mime string
+	Name string
+	Size int64
+}
+
+func (s *Store) PutMediaMeta(ctx context.Context, m MediaMeta) error {
+	_, err := s.w.ExecContext(ctx, `
+		INSERT INTO media (id, mime, name, size) VALUES (?, ?, ?, ?)
+		ON CONFLICT (id) DO UPDATE SET mime = excluded.mime,
+			name = CASE WHEN excluded.name <> '' THEN excluded.name ELSE media.name END`,
+		m.ID, m.Mime, model.CleanFileName(m.Name), m.Size)
+	return err
+}
+
+func (s *Store) GetMediaMeta(ctx context.Context, id string) (MediaMeta, error) {
+	m := MediaMeta{ID: id}
+	err := s.r.QueryRowContext(ctx, `SELECT mime, name, size FROM media WHERE id = ?`, id).Scan(&m.Mime, &m.Name, &m.Size)
+	if errors.Is(err, sql.ErrNoRows) {
+		return m, ErrNotFound
+	}
+	return m, err
+}
+
+// --- raw Matrix room state of the in-process connector ----------------------
+
+func (s *Store) SaveRoomState(ctx context.Context, roomID string, state []byte) error {
+	_, err := s.w.ExecContext(ctx, `
+		INSERT INTO mx_rooms (room_id, state) VALUES (?, ?)
+		ON CONFLICT (room_id) DO UPDATE SET state = excluded.state`, roomID, string(state))
+	return err
+}
+
+func (s *Store) DeleteRoomState(ctx context.Context, roomID string) error {
+	_, err := s.w.ExecContext(ctx, `DELETE FROM mx_rooms WHERE room_id = ?`, roomID)
+	return err
+}
+
+func (s *Store) LoadRoomStates(ctx context.Context, fn func(roomID string, state []byte) error) error {
+	rows, err := s.r.QueryContext(ctx, `SELECT room_id, state FROM mx_rooms`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, st string
+		if err = rows.Scan(&id, &st); err != nil {
+			return err
+		}
+		if err = fn(id, []byte(st)); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
+// driverName is the database/sql driver the store opens its connections with.
+// Tests swap it for one that records the queries (plans_test.go).
+var driverName = "sqlite"

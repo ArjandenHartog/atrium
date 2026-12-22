@@ -1,0 +1,533 @@
+import { appearanceCommands } from './customize/commands'
+import { keysOf, showCombo, type HotkeyId } from '@/lib/hotkeys'
+import type { Conversation } from '@/lib/merge'
+import { markKeyboardNav } from '@/lib/navIntent'
+import { networkInfo } from '@/lib/networks'
+import { resolveTheme } from '@/lib/theme'
+import { snoozePresets } from '@/lib/time'
+import type { AppState } from '@/store'
+import { conversationByKey } from '@/store/selectors'
+import type { SettingsSection } from '@/store/types'
+import {
+  acceptRequest,
+  can,
+  confirmBlock,
+  confirmDelete,
+  confirmLeave,
+  exportConversation,
+  hasOwnWindow,
+  isMentionsOnly,
+  muteFor,
+  onlyMentions,
+  openOwnWindow,
+  toggleRead,
+  unmute,
+} from './chatActions'
+
+export interface Command {
+  id: string
+  label: string
+  shortcut?: string
+  /** Extra words that should also find this command. */
+  keywords?: string
+  run: () => void
+}
+
+const targetKey = (s: AppState): string | null => s.cursorKey ?? s.activeKey
+
+function focusComposer(): void {
+  document.querySelector<HTMLElement>('[data-composer]')?.focus()
+}
+
+/** The composer listens for these; the shortcut layer does not know how it attaches files. */
+const composerEvent = (name: 'atrium:attach' | 'atrium:voice') => (): void => {
+  window.dispatchEvent(new CustomEvent(name))
+}
+
+/** What every shortcut does. The command bar runs the same functions. */
+const TEXT_STEPS = ['small', 'normal', 'large', 'huge'] as const
+
+function stepTextSize(s: AppState, by: number): void {
+  const at = TEXT_STEPS.indexOf(s.prefs.textSize)
+  s.setPref('textSize', TEXT_STEPS[Math.min(3, Math.max(0, at + by))] ?? 'normal')
+}
+
+export const hotkeyActions: Record<HotkeyId, (s: AppState) => void> = {
+  palette: (s) => s.setPaletteOpen(!s.paletteOpen),
+  find: (s) => {
+    if (!s.activeKey) return
+    if (s.side?.type === 'find') {
+      document.querySelector<HTMLInputElement>('[data-find-input]')?.select()
+    } else s.setSide({ type: 'find' })
+  },
+  next: (s) => s.moveCursor(1),
+  previous: (s) => s.moveCursor(-1),
+  nextUnread: (s) => s.openNextUnread(),
+  back: (s) => s.goBack(),
+  forward: (s) => s.goForward(),
+  newChat: (s) => s.openDialog({ type: 'new-chat' }),
+  reply: focusComposer,
+  attach: composerEvent('atrium:attach'),
+  voice: composerEvent('atrium:voice'),
+  archive: (s) => {
+    const key = targetKey(s)
+    const c = key ? conversationByKey(s, key, Date.now()) : null
+    if (!c) return
+    markKeyboardNav()
+    if (c.archived) s.unarchive(c.key)
+    else s.archive(c.key)
+  },
+  later: (s) => {
+    const key = targetKey(s)
+    if (!key) return
+    markKeyboardNav(30_000)
+    s.openDialog({ type: 'snooze', key })
+  },
+  unread: (s) => {
+    markKeyboardNav()
+    s.markUnread()
+  },
+  pin: (s) => s.togglePin(),
+  mute: (s) => s.toggleMute(),
+  low: (s) => {
+    markKeyboardNav()
+    s.toggleLowPriority()
+  },
+  labels: (s) => {
+    const key = targetKey(s)
+    if (key) s.openDialog({ type: 'labels', key })
+  },
+  merge: (s) => {
+    const key = targetKey(s)
+    if (key?.startsWith('c:')) s.openDialog({ type: 'merge' })
+  },
+  incognito: (s) => s.toggleIncognito(),
+  panel: (s) => s.setPanelOpen(!(s.panelOpen && !s.side)),
+  theme: (s) => s.toggleTheme(),
+  settings: (s) => s.openSettings(),
+  bookmarks: (s) => s.openDialog({ type: 'bookmarks' }),
+  reminders: (s) => s.openDialog({ type: 'reminders' }),
+  zoomIn: (s) => stepTextSize(s, 1),
+  zoomOut: (s) => stepTextSize(s, -1),
+  zoomReset: (s) => s.setPref('textSize', 'normal'),
+}
+
+const shortcutOf = (s: AppState, id: HotkeyId): string => showCombo(keysOf(id, s.prefs.hotkeys))
+
+/** Commands about one conversation. */
+export function conversationCommands(
+  s: AppState,
+  c: Conversation,
+  now: number,
+  ai = false,
+): Command[] {
+  const [today, tomorrow, week] = snoozePresets(now)
+  const commands: Command[] = []
+  const key = c.key
+  if (c.request) {
+    commands.push({ id: 'accept', label: 'Accept request', run: () => acceptRequest(c) })
+  }
+  if (c.snoozedUntil !== null) {
+    commands.push({
+      id: 'unsnooze',
+      label: 'Bring back to the inbox now',
+      keywords: 'later snooze remind',
+      run: () => s.unsnooze(key),
+    })
+  }
+  for (const [preset, label, shortcut] of [
+    [tomorrow, 'Remind me tomorrow at 9:00', shortcutOf(s, 'later')],
+    [today, `Remind me today at ${today?.hint}`, undefined],
+    [week, 'Remind me on Monday at 9:00', undefined],
+  ] as const) {
+    if (!preset) continue
+    commands.push({
+      id: `snooze-${preset.id}`,
+      label,
+      shortcut,
+      keywords: 'later snooze',
+      run: () => s.snooze(preset.at, key),
+    })
+  }
+  commands.push(
+    {
+      id: 'snooze-pick',
+      label: 'Remind me later…',
+      keywords: 'snooze pick date time',
+      run: () => s.openDialog({ type: 'snooze', key }),
+    },
+    c.archived
+      ? {
+          id: 'unarchive',
+          label: 'Move to inbox',
+          keywords: 'archive restore',
+          run: () => s.unarchive(key),
+        }
+      : {
+          id: 'archive',
+          label: 'Archive',
+          shortcut: shortcutOf(s, 'archive'),
+          run: () => s.archive(key),
+        },
+    {
+      id: 'read',
+      label: c.unread > 0 ? 'Mark as read' : 'Mark as unread',
+      shortcut: shortcutOf(s, 'unread'),
+      run: () => toggleRead(c),
+    },
+    {
+      id: 'pin',
+      label: c.pinned ? 'Unpin' : 'Pin to the top',
+      shortcut: shortcutOf(s, 'pin'),
+      run: () => s.togglePin(key),
+    },
+    {
+      id: 'mute',
+      label: c.muted || isMentionsOnly(c) ? 'Unmute' : 'Mute',
+      shortcut: shortcutOf(s, 'mute'),
+      keywords: 'notifications silence',
+      run: () => (c.muted || isMentionsOnly(c) ? unmute(c) : s.toggleMute(key)),
+    },
+    {
+      id: 'mute-1h',
+      label: 'Mute for 1 hour',
+      keywords: 'notifications silence',
+      run: () => muteFor(c, 1),
+    },
+    {
+      id: 'mute-8h',
+      label: 'Mute for 8 hours',
+      keywords: 'notifications silence',
+      run: () => muteFor(c, 8),
+    },
+  )
+  if (c.kind !== 'dm') {
+    commands.push({
+      id: 'mentions',
+      label: isMentionsOnly(c) ? 'Notify me for every message' : 'Only notify me when mentioned',
+      keywords: 'mute mention group',
+      run: () => onlyMentions(c, !isMentionsOnly(c)),
+    })
+  }
+  commands.push(
+    {
+      id: 'incognito',
+      label: 'Read privately on or off',
+      shortcut: shortcutOf(s, 'incognito'),
+      keywords: 'incognito receipts typing hidden',
+      run: () => s.toggleIncognito(key),
+    },
+    {
+      id: 'low',
+      label: c.lowPriority ? 'Back to the inbox from low priority' : 'Move to low priority',
+      shortcut: shortcutOf(s, 'low'),
+      run: () => s.toggleLowPriority(key),
+    },
+    {
+      id: 'labels',
+      label: 'Labels…',
+      shortcut: shortcutOf(s, 'labels'),
+      keywords: 'tag',
+      run: () => s.openDialog({ type: 'labels', key }),
+    },
+    {
+      id: 'rename',
+      label: 'Rename…',
+      run: () => s.openDialog({ type: 'rename', key }),
+    },
+    {
+      id: 'find',
+      label: 'Search in this chat',
+      shortcut: shortcutOf(s, 'find'),
+      keywords: 'find messages',
+      run: () => s.setSide({ type: 'find' }),
+    },
+    {
+      id: 'files',
+      label: 'Photos, links and files',
+      keywords: 'media shared gallery',
+      run: () => s.setSide({ type: 'files' }),
+    },
+    {
+      id: 'details',
+      label: s.panelOpen && !s.side ? 'Hide details' : 'Show details',
+      shortcut: shortcutOf(s, 'panel'),
+      keywords: 'panel sidebar contact info',
+      run: () => hotkeyActions.panel(s),
+    },
+    {
+      id: 'export-txt',
+      label: 'Export chat as text',
+      keywords: 'save download',
+      run: () => void exportConversation(c, 'txt'),
+    },
+    {
+      id: 'export-json',
+      label: 'Export chat as JSON',
+      keywords: 'save download',
+      run: () => void exportConversation(c, 'json'),
+    },
+  )
+  if (ai) {
+    commands.push({
+      id: 'summary',
+      label: 'Summarize this chat',
+      keywords: 'ai',
+      run: () => s.openDialog({ type: 'summary', key }),
+    })
+  }
+  if (hasOwnWindow()) {
+    commands.push({
+      id: 'window',
+      label: 'Open in own window',
+      keywords: 'detach',
+      run: () => openOwnWindow(c),
+    })
+  }
+  if (c.kind === 'dm' && c.contactId) {
+    commands.push({
+      id: 'merge',
+      label: 'Merge with another contact…',
+      shortcut: shortcutOf(s, 'merge'),
+      keywords: 'combine person',
+      run: () => s.openDialog({ type: 'merge' }),
+    })
+  }
+  if (c.kind !== 'dm' && can(c, 'leave')) {
+    commands.push({ id: 'leave', label: 'Leave group…', run: () => confirmLeave(c) })
+  }
+  if (c.kind === 'dm' && can(c, 'block')) {
+    commands.push({ id: 'block', label: 'Block…', run: () => confirmBlock(c, false) })
+  }
+  if (c.kind === 'dm' && can(c, 'report')) {
+    commands.push({ id: 'report', label: 'Report and block…', run: () => confirmBlock(c, true) })
+  }
+  if (can(c, 'delete_chat')) {
+    commands.push({ id: 'delete', label: 'Delete chat…', run: () => confirmDelete(c) })
+  }
+  const own = new Set(commands.map((c) => c.id))
+  return [...commands, ...appearanceCommands.filter((c) => !own.has(c.id))]
+}
+
+const SETTINGS: [SettingsSection, string][] = [
+  ['accounts', 'Accounts'],
+  ['appearance', 'Appearance'],
+  ['privacy', 'Privacy'],
+  ['notifications', 'Notifications'],
+  ['writing', 'Writing'],
+  ['labels', 'Labels'],
+  ['shortcuts', 'Keyboard shortcuts'],
+  ['extras', 'Extras'],
+  ['system', 'System'],
+  ['about', 'About'],
+]
+
+const SHOW: [string, string, Parameters<AppState['setTab']>[0]][] = [
+  ['unread', 'Show unread chats', 'unread'],
+  ['later', 'Show chats for later', 'later'],
+  ['people', 'Show people', 'people'],
+  ['groups', 'Show groups', 'groups'],
+  ['drafts', 'Show drafts', 'drafts'],
+  ['unanswered', 'Show unanswered chats', 'unanswered'],
+  ['low', 'Show low priority chats', 'low'],
+  ['requests', 'Show message requests', 'requests'],
+  ['archived', 'Show archived chats', 'archived'],
+]
+
+export function appCommands(s: AppState, now = Date.now()): Command[] {
+  const dark = resolveTheme(s.prefs.theme) === 'dark'
+  const hk = (id: HotkeyId): string => shortcutOf(s, id)
+  const commands: Command[] = [
+    {
+      id: 'new-chat',
+      label: 'New chat…',
+      shortcut: hk('newChat'),
+      keywords: 'start message compose group',
+      run: () => s.openDialog({ type: 'new-chat' }),
+    },
+    {
+      id: 'broadcast',
+      label: 'Send to several chats…',
+      keywords: 'broadcast many',
+      run: () => s.openDialog({ type: 'broadcast' }),
+    },
+    {
+      id: 'next-unread',
+      label: 'Go to the next unread chat',
+      shortcut: hk('nextUnread'),
+      run: () => s.openNextUnread(),
+    },
+    { id: 'back', label: 'Go back', shortcut: hk('back'), run: () => s.goBack() },
+    { id: 'forward', label: 'Go forward', shortcut: hk('forward'), run: () => s.goForward() },
+    {
+      id: 'bookmarks',
+      label: 'Saved messages',
+      shortcut: hk('bookmarks'),
+      keywords: 'bookmarks starred',
+      run: () => s.openDialog({ type: 'bookmarks' }),
+    },
+    {
+      id: 'reminders',
+      label: 'Reminders',
+      shortcut: hk('reminders'),
+      keywords: 'scheduled later',
+      run: () => s.openDialog({ type: 'reminders' }),
+    },
+    {
+      id: 'inbox',
+      label: 'Show the whole inbox',
+      keywords: 'all chats clear filter',
+      run: () => {
+        s.setView('inbox')
+        s.setTab('all')
+        s.setNetworkFilter(null)
+        s.setLabelFilter(null)
+      },
+    },
+    ...SHOW.map<Command>(([id, label, tab]) => ({
+      id: `show-${id}`,
+      label,
+      keywords: 'filter inbox',
+      run: () => {
+        s.setView('inbox')
+        s.setTab(tab)
+      },
+    })),
+    {
+      id: 'archive-read',
+      label: 'Archive all read chats',
+      keywords: 'clean tidy',
+      run: () => s.archiveRead(),
+    },
+    {
+      id: 'read-all',
+      label: 'Mark everything as read',
+      run: () =>
+        s.openDialog({
+          type: 'confirm',
+          title: 'Mark everything as read?',
+          text: 'Every chat in your inbox is marked as read. Senders may see that you read their messages.',
+          action: 'Mark as read',
+          run: () => {
+            for (const chat of Object.values(s.chats)) {
+              if (chat.unread_count > 0) s.markConversationRead(keyOf(chat))
+            }
+          },
+        }),
+    },
+    {
+      id: 'theme',
+      label: dark ? 'Switch to light mode' : 'Switch to dark mode',
+      shortcut: hk('theme'),
+      keywords: 'theme appearance',
+      run: s.toggleTheme,
+    },
+    {
+      id: 'panel',
+      label: s.panelOpen && !s.side ? 'Hide details' : 'Show details',
+      shortcut: hk('panel'),
+      keywords: 'panel sidebar contact',
+      run: () => hotkeyActions.panel(s),
+    },
+    {
+      id: 'text-bigger',
+      label: 'Larger text',
+      keywords: 'zoom size',
+      shortcut: hk('zoomIn'),
+      run: () => hotkeyActions.zoomIn(s),
+    },
+    {
+      id: 'text-smaller',
+      label: 'Smaller text',
+      keywords: 'zoom size',
+      shortcut: hk('zoomOut'),
+      run: () => hotkeyActions.zoomOut(s),
+    },
+    {
+      id: 'text-reset',
+      label: 'Normal text size',
+      keywords: 'zoom reset',
+      shortcut: hk('zoomReset'),
+      run: () => hotkeyActions.zoomReset(s),
+    },
+    {
+      id: 'quiet-1h',
+      label: 'Pause notifications for 1 hour',
+      keywords: 'do not disturb quiet',
+      run: () => s.setPref('quietUntil', now + 3_600_000),
+    },
+    {
+      id: 'quiet-off',
+      label:
+        s.prefs.quietUntil === 0
+          ? 'Pause notifications until I turn them on'
+          : 'Turn notifications back on',
+      keywords: 'do not disturb quiet',
+      run: () => s.setPref('quietUntil', s.prefs.quietUntil === 0 ? -1 : 0),
+    },
+    {
+      id: 'add-account',
+      label: 'Add an account…',
+      keywords: 'connect network login whatsapp',
+      run: () => s.setView('add-account'),
+    },
+    {
+      id: 'settings',
+      label: 'Settings',
+      shortcut: hk('settings'),
+      keywords: 'preferences',
+      run: () => s.openSettings(),
+    },
+    ...SETTINGS.map<Command>(([section, label]) => ({
+      id: `settings-${section}`,
+      label: `Settings: ${label}`,
+      keywords: 'preferences',
+      run: () => s.openSettings(section),
+    })),
+    {
+      id: 'shortcuts',
+      label: 'Keyboard shortcuts',
+      shortcut: '?',
+      keywords: 'keys help',
+      run: () => s.openSettings('shortcuts'),
+    },
+  ]
+  const connected = new Set(Object.values(s.accounts).map((a) => a.network))
+  for (const id of connected) {
+    const name = networkInfo(s.networks, id).name
+    commands.push({
+      id: `network-${id}`,
+      label: `Show only ${name}`,
+      keywords: 'network filter',
+      run: () => s.setNetworkFilter(id),
+    })
+  }
+  for (const label of Object.values(s.labels)) {
+    commands.push({
+      id: `label-${label.id}`,
+      label: `Show label ${label.name}`,
+      keywords: 'filter tag',
+      run: () => s.setLabelFilter(label.id),
+    })
+  }
+  const own = new Set(commands.map((c) => c.id))
+  return [...commands, ...appearanceCommands.filter((c) => !own.has(c.id))]
+}
+
+function keyOf(chat: { kind: string; contact_id?: string; id: string }): string {
+  return chat.kind === 'dm' && chat.contact_id ? `c:${chat.contact_id}` : `chat:${chat.id}`
+}
+
+/** Every word of the query has to start a word of the text. */
+export function matches(query: string, text: string): boolean {
+  const fold = (v: string): string =>
+    v
+      .normalize('NFD')
+      .replace(/\p{Diacritic}/gu, '')
+      .toLowerCase()
+  const words = fold(text).split(/[\s.@/_-]+/)
+  return fold(query)
+    .split(/\s+/)
+    .filter(Boolean)
+    .every((q) => words.some((w) => w.startsWith(q)))
+}

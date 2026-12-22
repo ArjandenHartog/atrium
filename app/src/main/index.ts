@@ -1,0 +1,88 @@
+import { join } from 'node:path'
+import { app, globalShortcut } from 'electron'
+import { CoreSupervisor } from './core'
+import { DesktopSettingsStore } from './desktop'
+import { registerIpc } from './ipcHandlers'
+import { installMenu } from './menu'
+import { proxyLogin } from './proxy'
+import { APP_ORIGIN, registerAppScheme, serveApp } from './protocol'
+import { Secrets } from './secrets'
+import { hardenDefaultSession } from './security'
+import { TrayIcon } from './tray'
+import { Windows } from './windows'
+
+const devUrl = (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) || null
+const devOrigin = devUrl ? new URL(devUrl).origin : null
+const isMac = process.platform === 'darwin'
+const startedHidden = process.argv.includes('--hidden')
+
+// On Windows Chromium works out which windows other windows cover, and can leave a window that was
+// minimized and restored marked as hidden: no frames, an old picture. Measured: still hidden after
+// 24 s. Atrium keeps running without that calculation; a window that is really hidden still stops
+// painting.
+if (process.platform === 'win32')
+  app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion')
+
+let quitting = false
+
+const core = new CoreSupervisor(app.getPath('userData'), devOrigin)
+const tray = new TrayIcon(() => windows.showMain())
+const desktop = new DesktopSettingsStore({
+  setTray: (on) => {
+    if (on) tray.show()
+    else {
+      tray.hide()
+      // Without a tray the main window is the only way in: do not leave it hidden.
+      if (windows.mainWindow && !windows.mainWindow.isVisible()) windows.showMain()
+    }
+  },
+  toggleWindow: () => windows.toggleMain(),
+  setCoreEnv: (env) => core.setEnv(env),
+  restartCore: () => void core.restart(),
+})
+const windows = new Windows({
+  devUrl,
+  stateFile: join(app.getPath('userData'), 'window-state.json'),
+  keepRunning: () => isMac || desktop.tray,
+  isQuitting: () => quitting,
+  onSessionEnd: () => {
+    quitting = true
+  },
+})
+
+registerAppScheme()
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit()
+} else {
+  app.on('second-instance', () => windows.showMain())
+  // A proxy that asks for a login gets the stored one, and nobody else does.
+  app.on('login', (event, _contents, _request, authInfo, callback) => {
+    const login = proxyLogin(authInfo)
+    if (!login) return
+    event.preventDefault()
+    callback(login.user, login.password)
+  })
+  void app.whenReady().then(async () => {
+    app.setAppUserModelId('chat.atrium.app')
+    const origins = [APP_ORIGIN, ...(devOrigin ? [devOrigin] : [])]
+    hardenDefaultSession(!!devOrigin, origins)
+    serveApp(join(__dirname, '../renderer'))
+    registerIpc({ core, windows, desktop, secrets: new Secrets(), origins })
+    installMenu(() => windows.mainWindow, !!devOrigin)
+    await windows.loadState()
+    // The proxy must be known before the core starts.
+    await desktop.start()
+    core.start()
+    windows.showMain({ background: startedHidden && desktop.tray })
+    app.on('activate', () => windows.showMain())
+  })
+  app.on('window-all-closed', () => {
+    if (!isMac && !desktop.tray) app.quit()
+  })
+  app.on('before-quit', () => {
+    quitting = true
+    core.stop()
+  })
+  app.on('will-quit', () => globalShortcut.unregisterAll())
+}

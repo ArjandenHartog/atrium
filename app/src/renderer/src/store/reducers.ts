@@ -1,0 +1,268 @@
+import type {
+  Account,
+  Chat,
+  Contact,
+  Label,
+  MergeSuggestion,
+  Message,
+  MessageStatus,
+  Network,
+  Receipt,
+  Reminder,
+  Scheduled,
+  StreamEvent,
+} from '@/api/types'
+
+export interface TypingState {
+  senderName: string
+  at: number
+}
+
+export interface DataState {
+  networks: Record<string, Network>
+  accounts: Record<string, Account>
+  chats: Record<string, Chat>
+  contacts: Record<string, Contact>
+  suggestions: MergeSuggestion[]
+  /** Messages per chat, oldest first. */
+  messages: Record<string, Message[]>
+  typing: Record<string, TypingState>
+  labels: Record<string, Label>
+  reminders: Record<string, Reminder>
+  scheduled: Record<string, Scheduled>
+  /** How far everyone has read, per chat and person. */
+  receipts: Record<string, Record<string, Receipt>>
+}
+
+export const emptyData: DataState = {
+  networks: {},
+  accounts: {},
+  chats: {},
+  contacts: {},
+  suggestions: [],
+  messages: {},
+  typing: {},
+  labels: {},
+  reminders: {},
+  scheduled: {},
+  receipts: {},
+}
+
+export function indexById<T extends { id: string }>(items: T[]): Record<string, T> {
+  const out: Record<string, T> = {}
+  for (const item of items) out[item.id] = item
+  return out
+}
+
+const STATUS_RANK: Record<MessageStatus, number> = {
+  failed: 0,
+  pending: 1,
+  sent: 2,
+  delivered: 3,
+  read: 4,
+}
+
+function byTime(a: Message, b: Message): number {
+  return a.timestamp - b.timestamp || a.id.localeCompare(b.id)
+}
+
+/**
+ * Inserts or replaces a message. A server message replaces the optimistic one that carries the
+ * same `client_txn_id`, and a late, older delivery status never overwrites a newer one.
+ */
+export function upsertMessage(list: Message[] | undefined, incoming: Message): Message[] {
+  const current = list ?? []
+  const index = current.findIndex(
+    (m) =>
+      m.id === incoming.id ||
+      (!!incoming.client_txn_id && m.client_txn_id === incoming.client_txn_id),
+  )
+  if (index < 0) {
+    const last = current[current.length - 1]
+    const next = [...current, incoming]
+    return last && byTime(last, incoming) > 0 ? next.sort(byTime) : next
+  }
+  const existing = current[index] as Message
+  let merged: Message = {
+    ...incoming,
+    client_txn_id: incoming.client_txn_id ?? existing.client_txn_id,
+  }
+  if (
+    existing.id === incoming.id &&
+    existing.status !== 'failed' &&
+    STATUS_RANK[existing.status] > STATUS_RANK[incoming.status] &&
+    !incoming.edited_at
+  ) {
+    merged = { ...merged, status: existing.status }
+  }
+  const next = [...current]
+  next[index] = merged
+  return merged.timestamp === existing.timestamp ? next : next.sort(byTime)
+}
+
+export function upsertMessages(
+  messages: Record<string, Message[]>,
+  incoming: Message[],
+): Record<string, Message[]> {
+  const out = { ...messages }
+  for (const message of incoming)
+    out[message.chat_id] = upsertMessage(out[message.chat_id], message)
+  return out
+}
+
+export function removeMessage(
+  messages: Record<string, Message[]>,
+  chatId: string,
+  id: string,
+): Record<string, Message[]> {
+  const list = messages[chatId]
+  if (!list?.some((m) => m.id === id)) return messages
+  return { ...messages, [chatId]: list.filter((m) => m.id !== id) }
+}
+
+export function markFailed(
+  messages: Record<string, Message[]>,
+  chatId: string,
+  txn: string,
+  error: string,
+): Record<string, Message[]> {
+  const list = messages[chatId]
+  if (!list) return messages
+  return {
+    ...messages,
+    [chatId]: list.map((m) => (m.client_txn_id === txn ? { ...m, status: 'failed', error } : m)),
+  }
+}
+
+export function omit<T>(record: Record<string, T>, key: string): Record<string, T> {
+  if (!(key in record)) return record
+  const { [key]: _removed, ...rest } = record
+  return rest
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
+
+/** Applies one stream event to the data state. Returns the same object when nothing changed. */
+export function applyEvent(state: DataState, event: StreamEvent, now = Date.now()): DataState {
+  const data = event.data
+  switch (event.type) {
+    case 'account.updated': {
+      const account = data as Account
+      return { ...state, accounts: { ...state.accounts, [account.id]: account } }
+    }
+    case 'account.removed': {
+      const { id } = data as { id: string }
+      const chats = Object.fromEntries(
+        Object.entries(state.chats).filter(([, chat]) => chat.account_id !== id),
+      )
+      return { ...state, accounts: omit(state.accounts, id), chats }
+    }
+    case 'chats.updated': {
+      const { chats } = data as { chats: Chat[] }
+      return { ...state, chats: { ...state.chats, ...indexById(chats) } }
+    }
+    case 'chat.updated': {
+      const chat = data as Chat
+      return { ...state, chats: { ...state.chats, [chat.id]: chat } }
+    }
+    case 'chat.removed': {
+      const { id } = data as { id: string }
+      return { ...state, chats: omit(state.chats, id), messages: omit(state.messages, id) }
+    }
+    case 'message.upserted': {
+      const message = data as Message
+      return { ...state, messages: upsertMessages(state.messages, [message]) }
+    }
+    case 'message.removed': {
+      const { id, chat_id } = data as { id: string; chat_id: string }
+      return { ...state, messages: removeMessage(state.messages, chat_id, id) }
+    }
+    case 'typing': {
+      if (!isRecord(data)) return state
+      const { chat_id, sender_name, typing } = data as {
+        chat_id: string
+        sender_name: string
+        typing: boolean
+      }
+      if (!typing) return { ...state, typing: omit(state.typing, chat_id) }
+      return {
+        ...state,
+        typing: { ...state.typing, [chat_id]: { senderName: sender_name, at: now } },
+      }
+    }
+    case 'contact.updated': {
+      const contact = data as Contact
+      return { ...state, contacts: { ...state.contacts, [contact.id]: contact } }
+    }
+    case 'contact.removed': {
+      const { id } = data as { id: string }
+      return { ...state, contacts: omit(state.contacts, id) }
+    }
+    case 'label.updated': {
+      const label = data as Label
+      return { ...state, labels: { ...state.labels, [label.id]: label } }
+    }
+    case 'label.removed':
+      return { ...state, labels: omit(state.labels, (data as { id: string }).id) }
+    case 'reminder.updated': {
+      const reminder = data as Reminder
+      return { ...state, reminders: { ...state.reminders, [reminder.id]: reminder } }
+    }
+    case 'reminder.fired':
+    case 'reminder.removed':
+      return { ...state, reminders: omit(state.reminders, (data as { id: string }).id) }
+    case 'scheduled.updated': {
+      const scheduled = data as Scheduled
+      return { ...state, scheduled: { ...state.scheduled, [scheduled.id]: scheduled } }
+    }
+    case 'scheduled.removed':
+      return { ...state, scheduled: omit(state.scheduled, (data as { id: string }).id) }
+    case 'receipt': {
+      const receipt = data as Receipt
+      const chat = { ...state.receipts[receipt.chat_id], [receipt.person_id]: receipt }
+      return { ...state, receipts: { ...state.receipts, [receipt.chat_id]: chat } }
+    }
+    case 'suggestions.updated':
+      return { ...state, suggestions: data as MergeSuggestion[] }
+    default:
+      return state
+  }
+}
+
+/**
+ * Applies a run of events in one pass. Consecutive chat updates and message upserts are merged,
+ * so 500 events cost one copy of the chat list instead of 500 (it holds thousands of chats).
+ */
+export function applyEvents(state: DataState, events: StreamEvent[], now = Date.now()): DataState {
+  let next = state
+  let chats: Record<string, Chat> = {}
+  let hasChats = false
+  let messages: Message[] = []
+  const flush = (): void => {
+    if (hasChats) next = { ...next, chats: { ...next.chats, ...chats } }
+    if (messages.length > 0) next = { ...next, messages: upsertMessages(next.messages, messages) }
+    chats = {}
+    hasChats = false
+    messages = []
+  }
+  for (const event of events) {
+    if (event.type === 'chats.updated') {
+      for (const chat of (event.data as { chats: Chat[] }).chats) chats[chat.id] = chat
+      hasChats = true
+    } else if (event.type === 'chat.updated') {
+      // Order against message events does not matter; against removals it does, and those flush.
+      const chat = event.data as Chat
+      chats[chat.id] = chat
+      hasChats = true
+    } else if (event.type === 'message.upserted') {
+      messages.push(event.data as Message)
+    } else {
+      flush()
+      next = applyEvent(next, event, now)
+    }
+  }
+  flush()
+  return next
+}

@@ -1,0 +1,60 @@
+# Privacy
+
+Atrium is local-first. This page says exactly what is stored where and what leaves your computer.
+
+## What leaves your computer
+
+1. **Traffic to the networks you connect.** WhatsApp, Telegram, Slack and the others are reached directly from your computer by the connector for that network, like their own apps would. The network sees what it sees from any client of that kind: your account, your messages, your IP address (or the one of your proxy), and that the client is not the official one.
+2. **Three things you turn on yourself:**
+   - **AI helpers** (translate, summarise, transcribe a voice message). Only when you add your own key and use one of them. The text of that message or chat, or the audio of that voice message, goes to the address you set in Settings (OpenAI-compatible; your own local model on this computer or network works too). Nothing is sent otherwise.
+   - **GIF search.** Only when you add your own key. What you type goes to the GIF service, and the chosen GIF is downloaded from it.
+   - **Update check.** Only when you press "Check for updates" in Settings, About. It asks GitHub for the latest release of this project and sends nothing but a request with the app version in the user agent.
+3. **Optional sync account.** Off unless you create one. It goes through a server you choose. That server sees encrypted records, the account name you chose, when you sign in, how large the account is and the address your requests come from (for limiting attempts; not logged). It cannot read names, settings or drafts. Network sessions, message history and attachments are not synced. See [sync.md](sync.md).
+
+That is all. There is no Atrium account you have to create, no server of ours that the app contacts, no analytics, no crash reports and no ads. The app does not load images or fonts from the internet: its content security policy only allows the local core.
+
+If you set a proxy in Settings, the connections to the networks and the three optional things above go through it. The connection between the app and the core on your own computer never does.
+
+## What is stored on your computer
+
+The app keeps its files in its data folder: `%APPDATA%\Atrium` on Windows, `~/Library/Application Support/Atrium` on macOS and `~/.config/Atrium` on Linux (or the folder of your choice if you start the core yourself with `--data-dir`).
+
+| What | Where | Notes |
+| --- | --- | --- |
+| Accounts, chats, messages, contacts, labels, reminders, scheduled messages, search index | `core/atrium.db` (SQLite) | Text of messages and names are stored in clear. |
+| Pictures, files, voice messages, avatars | `core/media/`, named by content hash | Served only to the local app. |
+| Network sessions and keys (what keeps you logged in) | `core/bridges/<network>.db` | Kept by the connectors. Anyone who can read this folder can act as you on that network. |
+| Telegram API keys, if you entered them | `core/bridges/telegram-app.json` | Readable only by your user account. |
+| AI and GIF keys | `secrets.json` | Encrypted by your system keychain. If the system has none, the app refuses to save them. |
+| Settings, drafts, snippets, shortcuts | The web storage of the app window | No message history. Drafts are the text you started typing. With a sync account, most of these (not the address of an AI service, not keys) also go to your sync server, encrypted. |
+| Sync sign-in (session and the key of your sync account) | `core/sync/credentials.json` | Sealed with DPAPI on Windows, so a copy on another Windows user or computer is useless. On macOS and Linux it is only readable by your user (mode 0600), with no keychain use yet. Anything running as you can read it. |
+| Window position and desktop settings (tray, start at login, shortcut, proxy) | `window-state.json`, `desktop-settings.json` | A proxy password, if you set one, is part of that address: prefer a proxy without one. |
+| Logs | Printed by the core while the app runs | Meant to hold no message text, tokens or phone numbers. Check before you share one. |
+
+Atrium does not encrypt the data folder. Use full disk encryption (BitLocker, FileVault, LUKS) so a lost laptop is not a lost inbox.
+
+## The local API
+
+The core listens on `127.0.0.1` only, on a random port, with a random token that exists in memory and changes with every start. Other users on the computer and web pages in your browser cannot use it: the token is needed, the `Host` and `Origin` are checked. The event stream does not take the token in its address: it opens with a ticket that works once and for 30 seconds. See [api.md](api.md#access-rules).
+
+## A lost or stolen computer
+
+Atrium has no lock of its own. Whoever can use the app on an unlocked computer, or read your user's files, can read your messages and the data folder, act as you on the networks (the sessions in `core/bridges`) and, if you have a sync account, use it and change its password. Full disk encryption and a screen lock are what protect you here. If it happens: sign out the linked devices on each network, and from another computer sign the lost one out of your sync account with your password (that replaces the key, so the copy cannot read what is written after). What was copied before stays copied. See [sync.md](sync.md#a-stolen-device-that-is-unlocked-or-malware-as-you).
+
+## Signing in
+
+Some networks sign you in on their own website. Atrium opens that page in a separate window with a throw away session, waits for the sign-in to finish, takes only the values the connector asked for (for example two cookies) and closes the window, which drops the session. Passwords you type in Atrium go to the network and are not stored.
+
+## "Read privately" and typing
+
+Settings, Privacy lets you stop Atrium from telling a network that you read a message or are typing, for everything or per chat. Some networks only show these when both sides share them, and some cannot hide them: Atrium only changes what it sends.
+
+## Removing your data
+
+- **One account:** remove it in Settings, Accounts. This logs it out and deletes the local data of that account, its chats and messages.
+- **Everything:** quit Atrium and delete its data folder.
+- **On the networks:** what you sent or received stays there. Atrium cannot delete it for the other side.
+
+## Bug reports
+
+You decide what to share. Read a log before you paste it, and leave out names, numbers, message text, tokens and cookies. See [../SECURITY.md](../SECURITY.md) for security problems, which you should report privately.

@@ -1,0 +1,12 @@
+# Only the Go sources belong in the build context.
+bin
+dist
+tmp_*
+**/*_test.go
+**/*.exe
+**/*.test
+**/*.db
+**/*.db-wal
+**/*.db-shm
+**/.env
+**/.env.*

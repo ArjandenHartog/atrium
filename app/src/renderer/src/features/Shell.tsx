@@ -1,0 +1,52 @@
+import { useEffect } from 'react'
+import { useActiveConversation } from '@/hooks/useConversations'
+import { useStore } from '@/store'
+import { AddAccount } from './AddAccount'
+import { Conversation } from './Conversation'
+import { Inbox } from './Inbox'
+import { Rail } from './Rail'
+import { Settings } from './Settings'
+
+/** The drag area at the top of the window. A window that shows one chat names it here. */
+export function TitleBar() {
+  const solo = useStore((s) => s.soloKey !== null)
+  const active = useActiveConversation()
+  const title = solo ? active?.title : undefined
+  useEffect(() => {
+    document.title = title ? `${title} · Atrium` : 'Atrium'
+  }, [title])
+  return (
+    <div className="titlebar">
+      {title && <span className="titlebar-title truncate">{title}</span>}
+    </div>
+  )
+}
+
+export function Shell() {
+  const view = useStore((s) => s.view)
+  const status = useStore((s) => s.coreStatus)
+  const finding = useStore((s) => s.side?.type === 'find')
+  return (
+    <>
+      {status !== 'ready' && (
+        <div className="banner" role="status">
+          <span className="spinner" /> The core stopped and is starting again. Your messages are
+          safe.
+        </div>
+      )}
+      <div className={finding ? 'shell find-open' : 'shell'}>
+        <Rail />
+        {view === 'add-account' ? (
+          <AddAccount />
+        ) : view === 'settings' ? (
+          <Settings />
+        ) : (
+          <>
+            <Inbox />
+            <Conversation />
+          </>
+        )}
+      </div>
+    </>
+  )
+}

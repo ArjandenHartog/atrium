@@ -1,0 +1,232 @@
+import { Inbox, Moon, Plus, Settings, SquarePen, Sun } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Logo } from '@/components/Logo'
+import { NetworkBadge } from '@/components/NetworkBadge'
+import { useNow } from '@/hooks/useNow'
+import { isMuted, isSnoozed } from '@/lib/chats'
+import { accountLevel, accountStatusText } from '@/lib/health'
+import { keysOf, showCombo } from '@/lib/hotkeys'
+import { networkInfo } from '@/lib/networks'
+import { resolveTheme } from '@/lib/theme'
+import { useStore } from '@/store'
+import { LabelIcon } from './labelIcon'
+
+interface Tip {
+  text: string
+  top: number
+}
+
+interface ButtonProps {
+  label: string
+  /** Longer text for the tooltip; the label stays the accessible name. */
+  tip?: string
+  pressed?: boolean
+  unread?: number
+  warn?: boolean
+  onClick: () => void
+  onTip: (tip: Tip | null) => void
+  children: ReactNode
+}
+
+function RailButton({
+  label,
+  tip,
+  pressed,
+  unread = 0,
+  warn,
+  onClick,
+  onTip,
+  children,
+}: ButtonProps) {
+  const show = (el: HTMLElement): void => {
+    const box = el.getBoundingClientRect()
+    onTip({ text: tip ?? label, top: box.top + box.height / 2 })
+  }
+  return (
+    <button
+      className="rail-btn"
+      aria-label={[label, unread > 0 && `${unread} unread`, warn && 'needs attention']
+        .filter(Boolean)
+        .join(', ')}
+      aria-pressed={pressed}
+      onClick={() => {
+        onTip(null)
+        onClick()
+      }}
+      onPointerEnter={(e) => show(e.currentTarget)}
+      onPointerLeave={() => onTip(null)}
+      onFocus={(e) => e.currentTarget.matches(':focus-visible') && show(e.currentTarget)}
+      onBlur={() => onTip(null)}
+    >
+      {children}
+      {unread > 0 && <span className="rail-dot" aria-hidden="true" />}
+      {warn && <span className="rail-warn" aria-hidden="true" />}
+    </button>
+  )
+}
+
+export function Rail() {
+  const accounts = useStore((s) => s.accounts)
+  const networks = useStore((s) => s.networks)
+  const labels = useStore((s) => s.labels)
+  const chats = useStore((s) => s.chats)
+  const networkFilter = useStore((s) => s.networkFilter)
+  const labelFilter = useStore((s) => s.labelFilter)
+  const view = useStore((s) => s.view)
+  const hotkeys = useStore((s) => s.prefs.hotkeys)
+  const dark = useStore((s) => resolveTheme(s.prefs.theme) === 'dark')
+  const { setNetworkFilter, setLabelFilter, toggleTheme, openSettings, setView, openDialog } =
+    useStore.getState()
+  const now = useNow()
+  const [tip, setTip] = useState<Tip | null>(null)
+  const scroller = useRef<HTMLDivElement>(null)
+  const [edges, setEdges] = useState({ top: false, bottom: false })
+
+  const measure = useCallback(() => {
+    const el = scroller.current
+    if (!el) return
+    const top = el.scrollTop > 2
+    const bottom = el.scrollHeight - el.clientHeight - el.scrollTop > 2
+    setEdges((e) => (e.top === top && e.bottom === bottom ? e : { top, bottom }))
+  }, [])
+
+  const networkList = useMemo(() => {
+    const byNetwork = new Map<string, string | null>()
+    for (const account of Object.values(accounts)) {
+      const name = networkInfo(networks, account.network).name
+      const problem =
+        accountLevel(account) === 'warn' ? accountStatusText(account, name, now) : null
+      byNetwork.set(account.network, byNetwork.get(account.network) ?? problem)
+    }
+    return [...byNetwork.entries()].map(([id, problem]) => ({ id, problem }))
+  }, [accounts, networks, now])
+
+  const labelList = useMemo(
+    () =>
+      Object.values(labels).sort((a, b) => a.position - b.position || a.name.localeCompare(b.name)),
+    [labels],
+  )
+
+  const unread = useMemo(() => {
+    const byNetwork = new Map<string, number>()
+    const byLabel = new Map<string, number>()
+    let total = 0
+    for (const chat of Object.values(chats)) {
+      if (chat.unread_count === 0 || chat.archived || isMuted(chat, now) || isSnoozed(chat, now))
+        continue
+      if (chat.request || chat.low_priority) continue
+      total += 1
+      byNetwork.set(chat.network, (byNetwork.get(chat.network) ?? 0) + 1)
+      for (const id of chat.labels) byLabel.set(id, (byLabel.get(id) ?? 0) + 1)
+    }
+    return { total, byNetwork, byLabel }
+  }, [chats, now])
+
+  useEffect(measure, [measure, networkList.length, labelList.length])
+  useEffect(() => {
+    window.addEventListener('resize', measure)
+    return () => window.removeEventListener('resize', measure)
+  }, [measure])
+
+  const inbox = view === 'inbox'
+  const everything = inbox && !networkFilter && !labelFilter
+  const showAll = (): void => {
+    setNetworkFilter(null)
+    setLabelFilter(null)
+  }
+
+  return (
+    <nav className="rail" aria-label="Networks and labels">
+      <span className="rail-logo">
+        <Logo />
+      </span>
+      <RailButton
+        label="New chat"
+        tip={`New chat  ${showCombo(keysOf('newChat', hotkeys))}`}
+        onClick={() => openDialog({ type: 'new-chat' })}
+        onTip={setTip}
+      >
+        <span className="rail-new">
+          <SquarePen size={16} />
+        </span>
+      </RailButton>
+      <div
+        ref={scroller}
+        className={`rail-scroll scroll ${edges.top ? 'fade-top' : ''} ${edges.bottom ? 'fade-bottom' : ''}`}
+        onScroll={measure}
+      >
+        <RailButton
+          label="All chats"
+          pressed={everything}
+          unread={unread.total}
+          onClick={showAll}
+          onTip={setTip}
+        >
+          <Inbox size={18} />
+        </RailButton>
+        {networkList.map(({ id, problem }) => {
+          const { name } = networkInfo(networks, id)
+          return (
+            <RailButton
+              key={id}
+              label={name}
+              tip={problem ?? name}
+              pressed={inbox && networkFilter === id}
+              unread={unread.byNetwork.get(id)}
+              warn={!!problem}
+              onClick={() => setNetworkFilter(networkFilter === id && inbox ? null : id)}
+              onTip={setTip}
+            >
+              <NetworkBadge id={id} size={24} />
+            </RailButton>
+          )
+        })}
+        {labelList.length > 0 && <div className="rail-sep" role="separator" />}
+        {labelList.map((label) => (
+          <RailButton
+            key={label.id}
+            label={`Label ${label.name}`}
+            tip={label.name}
+            pressed={inbox && labelFilter === label.id}
+            unread={unread.byLabel.get(label.id)}
+            onClick={() => setLabelFilter(labelFilter === label.id && inbox ? null : label.id)}
+            onTip={setTip}
+          >
+            <LabelIcon label={label} size={18} />
+          </RailButton>
+        ))}
+      </div>
+      <div className="rail-foot">
+        <RailButton
+          label="Add account"
+          pressed={view === 'add-account'}
+          onClick={() => setView('add-account')}
+          onTip={setTip}
+        >
+          <Plus size={18} />
+        </RailButton>
+        <RailButton
+          label={dark ? 'Switch to light mode' : 'Switch to dark mode'}
+          onClick={toggleTheme}
+          onTip={setTip}
+        >
+          {dark ? <Sun size={18} /> : <Moon size={18} />}
+        </RailButton>
+        <RailButton
+          label="Settings"
+          tip={`Settings  ${showCombo(keysOf('settings', hotkeys))}`}
+          pressed={view === 'settings'}
+          onClick={() => openSettings()}
+          onTip={setTip}
+        >
+          <Settings size={18} />
+        </RailButton>
+      </div>
+      {tip && (
+        <span className="rail-tip" role="tooltip" style={{ top: tip.top }}>
+          {tip.text}
+        </span>
+      )}
+    </nav>
+  )
+}

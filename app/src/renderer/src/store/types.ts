@@ -1,0 +1,251 @@
+import type { ThemeMode } from '@shared/ipc'
+import type {
+  Attachment,
+  Chat,
+  ChatPatch,
+  FileOptions,
+  GeoLocation,
+  Health,
+  Label,
+  LoginStep,
+  Mention,
+  Message,
+  NetworkID,
+  Outgoing,
+  Reminder,
+  StreamEvent,
+} from '@/api/types'
+import type { InboxTab } from '@/lib/merge'
+import type { ChatPrefs, Draft, Prefs } from '@/lib/prefs'
+import type { DataState } from './reducers'
+
+export type CoreUiStatus = 'connecting' | 'ready' | 'restarting' | 'failed'
+export type View = 'inbox' | 'add-account' | 'settings'
+export type SettingsSection =
+  | 'accounts'
+  | 'sync'
+  | 'appearance'
+  | 'privacy'
+  | 'notifications'
+  | 'writing'
+  | 'labels'
+  | 'shortcuts'
+  | 'extras'
+  | 'system'
+  | 'about'
+
+export interface TimelineMeta {
+  status: 'loading' | 'ready' | 'error'
+  hasMore: boolean
+  loadingMore: boolean
+}
+
+export interface LoginState {
+  step: LoginStep | null
+  network: NetworkID | null
+  busy: boolean
+  error: string | null
+}
+
+export interface Toast {
+  id: number
+  text: string
+  tone: 'info' | 'error'
+  undo?: () => void
+  action?: { label: string; run: () => void }
+}
+
+/** A photo or video, and the message it came with. */
+export interface MediaItem {
+  attachment: Attachment
+  message: Message
+}
+
+export interface Lightbox {
+  items: MediaItem[]
+  index: number
+}
+
+/** The one dialog that can be open on top of the app. */
+export type DialogState =
+  | { type: 'snooze'; key: string }
+  | { type: 'merge' }
+  | { type: 'new-chat' }
+  | { type: 'broadcast' }
+  | { type: 'poll'; chatId: string; out: Partial<Outgoing> }
+  | { type: 'location'; chatId: string }
+  | { type: 'schedule'; chatId: string; text: string; mentions: Mention[]; onDone: () => void }
+  | { type: 'reschedule'; id: string }
+  | { type: 'forward'; message: Message }
+  | { type: 'remind'; message: Message }
+  | { type: 'edits'; message: Message }
+  | { type: 'labels'; key: string }
+  | { type: 'label'; label?: Label }
+  | { type: 'rename'; key: string }
+  | { type: 'add-member'; chatId: string }
+  | { type: 'bookmarks' }
+  | { type: 'reminders' }
+  | { type: 'summary'; key: string }
+  | {
+      type: 'confirm'
+      title: string
+      text: string
+      action: string
+      danger?: boolean
+      run: () => Promise<void> | void
+    }
+
+/** What the side panel shows instead of the details of the chat. */
+export type SidePanel = { type: 'thread'; root: Message } | { type: 'find' } | { type: 'files' }
+
+export interface UiState {
+  coreStatus: CoreUiStatus
+  coreMessage: string
+  coreAttempt: number
+  streamOpen: boolean
+  loaded: boolean
+  loadError: string | null
+  /** Bumped whenever the client is replaced; media URLs depend on it. */
+  epoch: number
+  health: Health | null
+  view: View
+  settingsSection: SettingsSection
+  tab: InboxTab
+  networkFilter: NetworkID | null
+  labelFilter: string | null
+  activeKey: string | null
+  /** Unread count when the active conversation was opened; places the "New" divider. */
+  openedUnread: number
+  /** Message to scroll to and flash once it is in the timeline. */
+  highlightId: string | null
+  cursorKey: string | null
+  panelOpen: boolean
+  paletteOpen: boolean
+  dialog: DialogState | null
+  side: SidePanel | null
+  /** Conversations that were open before and after this one. */
+  back: string[]
+  ahead: string[]
+  /** Set in a window that shows a single conversation. */
+  soloKey: string | null
+  drafts: Record<string, Draft>
+  /** Messages that can still be taken back, with the time they go out. */
+  held: Record<string, number>
+  lightbox: Lightbox | null
+  toast: Toast | null
+  replyTo: Message | null
+  editing: Message | null
+  timelines: Record<string, TimelineMeta>
+  login: LoginState
+  prefs: Prefs
+}
+
+export interface Actions {
+  connect(): Promise<void>
+  retryCore(): Promise<void>
+  loadAll(): Promise<void>
+  handleEvent(event: StreamEvent): void
+
+  setView(view: View): void
+  openSettings(section?: SettingsSection): void
+  setTab(tab: InboxTab): void
+  setNetworkFilter(network: NetworkID | null): void
+  setLabelFilter(label: string | null): void
+  setPanelOpen(open: boolean): void
+  setPaletteOpen(open: boolean): void
+  openDialog(dialog: DialogState): void
+  closeDialog(): void
+  setSide(side: SidePanel | null): void
+  setLightbox(lightbox: Lightbox | null): void
+  setReplyTo(message: Message | null): void
+  setEditing(message: Message | null): void
+  showToast(text: string, options?: Partial<Pick<Toast, 'tone' | 'undo' | 'action'>>): void
+  dismissToast(): void
+  setCursor(key: string | null): void
+  moveCursor(delta: 1 | -1): void
+  openCursor(): void
+  goBack(): void
+  goForward(): void
+  openNextUnread(): void
+  closeOverlays(): boolean
+
+  setTheme(mode: ThemeMode): void
+  toggleTheme(): void
+  setPref<K extends keyof Prefs>(key: K, value: Prefs[K]): void
+  setChatPref(key: string, patch: ChatPrefs): void
+  toggleIncognito(key?: string): void
+  setDraft(key: string, text: string): void
+
+  openConversation(key: string, how?: 'history'): void
+  openChat(chatId: string): void
+  /** Opens the conversation of a search hit and pages back until the message is loaded. */
+  openMessage(message: Pick<Message, 'id' | 'chat_id'>): Promise<void>
+  openReminder(reminder: Reminder): Promise<void>
+  clearHighlight(): void
+  /** Adds chats the store does not know yet, such as archived search results. */
+  adoptChats(chats: Chat[]): void
+  loadTimeline(key: string): Promise<void>
+  loadOlder(key: string): Promise<void>
+  markConversationRead(key: string): void
+  /** Loads who has read what in the group chats of a conversation. */
+  loadReceipts(chatIds: string[]): void
+  sendText(chatId: string, text: string, out?: Partial<Outgoing>): Promise<void>
+  sendFile(
+    chatId: string,
+    file: File,
+    caption?: string,
+    out?: Partial<Outgoing>,
+    options?: FileOptions,
+  ): Promise<void>
+  sendSticker(chatId: string, sticker: Attachment): Promise<void>
+  sendPoll(
+    chatId: string,
+    poll: { question: string; options: string[]; multiple: boolean },
+    out?: Partial<Outgoing>,
+  ): Promise<void>
+  sendLocation(chatId: string, place: GeoLocation): Promise<void>
+  forward(message: Message, chatIds: string[]): Promise<void>
+  vote(message: Message, answers: string[]): Promise<void>
+  retrySend(message: Message): Promise<void>
+  /** Takes back a message that has not gone out yet; the text returns to the composer. */
+  undoSend(txn?: string): boolean
+  flushHeld(): void
+  toggleBookmark(message: Message): Promise<void>
+  editMessage(message: Message, text: string): Promise<void>
+  deleteMessage(message: Message): Promise<void>
+  toggleReaction(message: Message, key: string): Promise<void>
+  setTyping(chatId: string, typing: boolean): void
+
+  archive(key?: string): void
+  unarchive(key?: string): void
+  togglePin(key?: string): void
+  snooze(until: number, key?: string): void
+  unsnooze(key?: string): void
+  markUnread(key?: string): void
+  toggleMute(key?: string): void
+  toggleLowPriority(key?: string): void
+  archiveRead(): void
+  setLabels(key: string, labels: string[]): Promise<void>
+  /** Runs a change on the network and puts the resulting chat in place. */
+  changeChat(run: Promise<Chat>, done?: string): Promise<boolean>
+  removeChat(run: Promise<void>, chatId: string, done: string): Promise<void>
+  saveReminder(reminder: Partial<Reminder>): Promise<void>
+  patchChats(chatIds: string[], patch: ChatPatch): Promise<void>
+
+  mergeContacts(contactIds: string[]): Promise<void>
+  unmerge(contactId: string, identity: { account_id: string; remote_id: string }): Promise<void>
+  dismissSuggestion(id: string): Promise<void>
+  reconnectAccount(id: string): Promise<void>
+  removeAccount(id: string): Promise<void>
+
+  startLogin(network: NetworkID, flowId: string): Promise<void>
+  submitLogin(body: {
+    fields?: Record<string, string>
+    cookies?: Record<string, string>
+  }): Promise<void>
+  followLogin(signal: AbortSignal): Promise<void>
+  cancelLogin(): Promise<void>
+  finishLogin(): Promise<void>
+}
+
+export type AppState = DataState & UiState & Actions

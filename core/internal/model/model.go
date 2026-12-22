@@ -1,0 +1,530 @@
+// Package model holds Atrium's network-neutral domain types. They are the
+// JSON shapes of the local API (see docs/api.md) and the rows of the store.
+package model
+
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+)
+
+// Account states, mirrored from the bridge status of each login.
+const (
+	StateConnecting          = "connecting"
+	StateConnected           = "connected"
+	StateBackfilling         = "backfilling"
+	StateTransientDisconnect = "transient_disconnect"
+	StateBadCredentials      = "bad_credentials"
+	StateLoggedOut           = "logged_out"
+	StateUnknown             = "unknown"
+)
+
+// Message delivery states.
+const (
+	StatusPending   = "pending"
+	StatusSent      = "sent"
+	StatusDelivered = "delivered"
+	StatusRead      = "read"
+	StatusFailed    = "failed"
+)
+
+type LoginFlow struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+}
+
+type Network struct {
+	ID         string      `json:"id"`
+	Name       string      `json:"name"`
+	Letter     string      `json:"letter"`
+	Color      string      `json:"color"`
+	Status     string      `json:"status"`
+	LoginFlows []LoginFlow `json:"login_flows"`
+}
+
+type Account struct {
+	ID          string `json:"id"`
+	Network     string `json:"network"`
+	DisplayName string `json:"display_name"`
+	Handle      string `json:"handle"`
+	AvatarURL   string `json:"avatar_url,omitempty"`
+	// CustomName is a name only the user sees for this account, to tell
+	// two accounts of one network apart. Empty when none was set.
+	CustomName   string `json:"custom_name,omitempty"`
+	State        string `json:"state"`
+	StateMessage string `json:"state_message,omitempty"`
+	LastEventAt  int64  `json:"last_event_at,omitempty"`
+}
+
+type Identity struct {
+	AccountID string `json:"account_id"`
+	Network   string `json:"network"`
+	RemoteID  string `json:"remote_id"`
+	Name      string `json:"name"`
+	Handle    string `json:"handle,omitempty"`
+	AvatarURL string `json:"avatar_url,omitempty"`
+}
+
+type Contact struct {
+	ID          string     `json:"id"`
+	DisplayName string     `json:"display_name"`
+	AvatarURL   string     `json:"avatar_url,omitempty"`
+	Identities  []Identity `json:"identities"`
+}
+
+type MergeSuggestion struct {
+	ID         string    `json:"id"`
+	ContactIDs [2]string `json:"contact_ids"`
+	Reason     string    `json:"reason"`
+}
+
+type ChatCapabilities struct {
+	Reply         bool `json:"reply"`
+	Edit          bool `json:"edit"`
+	Delete        bool `json:"delete"`
+	React         bool `json:"react"`
+	Typing        bool `json:"typing"`
+	ReadReceipts  bool `json:"read_receipts"`
+	Attachments   bool `json:"attachments"`
+	MaxTextLength int  `json:"max_text_length,omitempty"`
+	// MaxFileSize is the largest file the network takes, in bytes; 0 when it does not say.
+	MaxFileSize int64 `json:"max_file_size,omitempty"`
+
+	Voice    bool `json:"voice"`
+	Stickers bool `json:"stickers"`
+	Location bool `json:"location"`
+	Threads  bool `json:"threads"`
+	Polls    bool `json:"polls"`
+	// PollMaxOptions is 0 when the network sets no limit.
+	PollMaxOptions int `json:"poll_max_options,omitempty"`
+	// PollMultipleOnly networks cannot limit voters to one answer.
+	PollMultipleOnly bool `json:"poll_multiple_only,omitempty"`
+
+	Rename bool `json:"rename"`
+	// SetAvatar is true when the group photo can be set and removed.
+	SetAvatar     bool `json:"set_avatar"`
+	Invite        bool `json:"invite"`
+	RemoveMembers bool `json:"remove_members"`
+	Leave         bool `json:"leave"`
+	Block         bool `json:"block"`
+	Report        bool `json:"report"`
+	DeleteChat    bool `json:"delete_chat"`
+	// Disappearing lists the timers the network accepts, in seconds.
+	Disappearing []int64 `json:"disappearing,omitempty"`
+}
+
+type MessagePreview struct {
+	SenderName string `json:"sender_name"`
+	IsMe       bool   `json:"is_me"`
+	Text       string `json:"text"`
+	Timestamp  int64  `json:"timestamp"`
+}
+
+type Chat struct {
+	ID             string           `json:"id"`
+	AccountID      string           `json:"account_id"`
+	Network        string           `json:"network"`
+	Kind           string           `json:"kind"`
+	Title          string           `json:"title"`
+	AvatarURL      string           `json:"avatar_url,omitempty"`
+	ContactID      string           `json:"contact_id,omitempty"`
+	UnreadCount    int              `json:"unread_count"`
+	Mentions       int              `json:"mentions"`
+	LastMessage    *MessagePreview  `json:"last_message,omitempty"`
+	LastActivityAt int64            `json:"last_activity_at"`
+	Archived       bool             `json:"archived"`
+	Pinned         bool             `json:"pinned"`
+	LowPriority    bool             `json:"low_priority"`
+	MutedUntil     int64            `json:"muted_until,omitempty"`
+	SnoozedUntil   int64            `json:"snoozed_until,omitempty"`
+	Capabilities   ChatCapabilities `json:"capabilities"`
+
+	// CustomTitle is a name only the user sees; Title already includes it.
+	CustomTitle  string `json:"custom_title,omitempty"`
+	MentionsOnly bool   `json:"mentions_only"`
+	// Request marks a chat with a stranger the user has not accepted yet.
+	Request bool `json:"request"`
+	Blocked bool `json:"blocked"`
+	// ReadOnly is set when the user may read this chat but not write in it:
+	// a channel, or a group where only admins can post.
+	ReadOnly bool `json:"read_only"`
+	// Disappearing is how long messages stay, in seconds; 0 is forever.
+	Disappearing int64    `json:"disappearing"`
+	Labels       []string `json:"labels"`
+
+	// Internal fields, not part of the API.
+	RoomID        string `json:"-"`
+	OtherRemoteID string `json:"-"`
+}
+
+// Scheduled is a text message that is sent later.
+type Scheduled struct {
+	ID      string `json:"id"`
+	ChatID  string `json:"chat_id"`
+	Text    string `json:"text"`
+	ReplyTo string `json:"reply_to,omitempty"`
+	// ThreadRoot and Mentions work as in a normal message.
+	ThreadRoot string    `json:"thread_root,omitempty"`
+	Mentions   []Mention `json:"mentions,omitempty"`
+	SendAt     int64     `json:"send_at"`
+	// CancelOnReply drops the message when the other side writes first.
+	CancelOnReply bool  `json:"cancel_on_reply"`
+	CreatedAt     int64 `json:"created_at"`
+	// Error is set when sending failed; the message then waits for the user.
+	Error string `json:"error,omitempty"`
+}
+
+// Person is someone on a network: a search hit or a member of a group.
+type Person struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Handle    string `json:"handle,omitempty"`
+	AvatarURL string `json:"avatar_url,omitempty"`
+	ContactID string `json:"contact_id,omitempty"`
+	ChatID    string `json:"chat_id,omitempty"`
+	Admin     bool   `json:"admin,omitempty"`
+	IsMe      bool   `json:"is_me,omitempty"`
+}
+
+// SortMembers puts the user first, then admins, then everyone by name.
+func SortMembers(people []Person) {
+	rank := func(p Person) int {
+		switch {
+		case p.IsMe:
+			return 0
+		case p.Admin:
+			return 1
+		}
+		return 2
+	}
+	slices.SortStableFunc(people, func(a, b Person) int {
+		if d := rank(a) - rank(b); d != 0 {
+			return d
+		}
+		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
+	})
+}
+
+type Attachment struct {
+	ID         string `json:"id"`
+	Kind       string `json:"kind"`
+	Mime       string `json:"mime"`
+	Name       string `json:"name"`
+	Size       int64  `json:"size,omitempty"`
+	Width      int    `json:"width,omitempty"`
+	Height     int    `json:"height,omitempty"`
+	DurationMS int    `json:"duration_ms,omitempty"`
+	// Voice marks a recorded voice message; Waveform is 0 to 1024 per bar.
+	Voice    bool   `json:"voice,omitempty"`
+	Waveform []int  `json:"waveform,omitempty"`
+	URL      string `json:"url"`
+	// State is empty for a file that is stored. "too_large" and "low_disk" say that it was not
+	// downloaded; RetryRef (low_disk only) asks for another try, see POST /v1/messages/{id}/retry-media.
+	State    string `json:"state,omitempty"`
+	RetryRef string `json:"retry_ref,omitempty"`
+}
+
+// LinkPreview is the card under a message with a link.
+type LinkPreview struct {
+	URL         string `json:"url"`
+	Title       string `json:"title,omitempty"`
+	Description string `json:"description,omitempty"`
+	SiteName    string `json:"site_name,omitempty"`
+	ImageURL    string `json:"image_url,omitempty"`
+	Width       int    `json:"width,omitempty"`
+	Height      int    `json:"height,omitempty"`
+}
+
+type Location struct {
+	Lat  float64 `json:"lat"`
+	Lng  float64 `json:"lng"`
+	Name string  `json:"name,omitempty"`
+}
+
+type PollOption struct {
+	ID     string   `json:"id"`
+	Text   string   `json:"text"`
+	Votes  int      `json:"votes"`
+	Me     bool     `json:"me"`
+	Voters []string `json:"voters"`
+}
+
+type Poll struct {
+	Question string       `json:"question"`
+	Options  []PollOption `json:"options"`
+	// MaxChoices is how many options one person may pick.
+	MaxChoices  int  `json:"max_choices"`
+	TotalVoters int  `json:"total_voters"`
+	Closed      bool `json:"closed"`
+}
+
+// Edit is an earlier version of a message.
+type Edit struct {
+	Text       string `json:"text"`
+	ReplacedAt int64  `json:"replaced_at"`
+}
+
+// Receipt says how far someone has read a chat.
+type Receipt struct {
+	ChatID    string `json:"chat_id"`
+	PersonID  string `json:"person_id"`
+	Name      string `json:"name"`
+	AvatarURL string `json:"avatar_url,omitempty"`
+	// ReadUpTo is the timestamp of the newest message they have read.
+	ReadUpTo int64 `json:"read_up_to"`
+}
+
+// Label groups chats across networks.
+type Label struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Color    string `json:"color"`
+	Icon     string `json:"icon"`
+	Position int    `json:"position"`
+	// HideFromInbox keeps its chats out of the inbox; they stay under the label.
+	HideFromInbox bool `json:"hide_from_inbox"`
+	// Hours limits when the chats show up and notify; nil is always.
+	Hours        *LabelHours `json:"hours,omitempty"`
+	SnoozedUntil int64       `json:"snoozed_until,omitempty"`
+}
+
+// LabelHours are active hours in local time.
+type LabelHours struct {
+	Days []int  `json:"days"` // 0 is Sunday
+	From string `json:"from"` // HH:MM
+	To   string `json:"to"`
+}
+
+// Reminder brings a chat, or one message in it, back at a set time.
+type Reminder struct {
+	ID        string `json:"id"`
+	ChatID    string `json:"chat_id"`
+	MessageID string `json:"message_id,omitempty"`
+	Note      string `json:"note,omitempty"`
+	At        int64  `json:"at"`
+	// IfNoReply drops the reminder when the other side writes first.
+	IfNoReply bool   `json:"if_no_reply"`
+	CreatedAt int64  `json:"created_at"`
+	ChatTitle string `json:"chat_title,omitempty"`
+	Text      string `json:"text,omitempty"`
+}
+
+// GroupSpec says how groups can be made on an account.
+type GroupSpec struct {
+	Type       string `json:"type"`
+	NameNeeded bool   `json:"name_needed"`
+	NameUsed   bool   `json:"name_used"`
+	// AvatarUsed is true when a photo can be set while making the group.
+	AvatarUsed bool `json:"avatar_used"`
+	MinPeople  int  `json:"min_people"`
+	MaxPeople  int  `json:"max_people,omitempty"`
+}
+
+// Mention points at a person named in a message text.
+type Mention struct {
+	PersonID string `json:"person_id"`
+	Name     string `json:"name"`
+}
+
+// Outgoing is what every kind of outgoing message can carry.
+type Outgoing struct {
+	Text       string
+	ReplyTo    string
+	ThreadRoot string
+	TxnID      string
+	Mentions   []Mention
+}
+
+type Reaction struct {
+	Key     string   `json:"key"`
+	Count   int      `json:"count"`
+	Me      bool     `json:"me"`
+	Senders []string `json:"senders"`
+}
+
+type Sender struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	IsMe      bool   `json:"is_me"`
+	AvatarURL string `json:"avatar_url,omitempty"`
+}
+
+type ReplyRef struct {
+	ID         string `json:"id"`
+	SenderName string `json:"sender_name"`
+	Text       string `json:"text"`
+}
+
+type Message struct {
+	ID          string       `json:"id"`
+	ChatID      string       `json:"chat_id"`
+	AccountID   string       `json:"account_id"`
+	Network     string       `json:"network"`
+	Sender      Sender       `json:"sender"`
+	Timestamp   int64        `json:"timestamp"`
+	Kind        string       `json:"kind"`
+	Text        string       `json:"text"`
+	HTML        string       `json:"html,omitempty"`
+	Attachments []Attachment `json:"attachments"`
+	ReplyTo     *ReplyRef    `json:"reply_to,omitempty"`
+	Reactions   []Reaction   `json:"reactions"`
+	EditedAt    int64        `json:"edited_at,omitempty"`
+	Deleted     bool         `json:"deleted,omitempty"`
+	Status      string       `json:"status"`
+	Error       string       `json:"error,omitempty"`
+	ClientTxnID string       `json:"client_txn_id,omitempty"`
+
+	Poll     *Poll         `json:"poll,omitempty"`
+	Location *Location     `json:"location,omitempty"`
+	Previews []LinkPreview `json:"previews,omitempty"`
+	// Forwarded is set when the network says the message was forwarded.
+	Forwarded *Forwarded `json:"forwarded,omitempty"`
+	// Contacts are the cards of a shared contact message.
+	Contacts []ContactCard `json:"contacts,omitempty"`
+	// ThreadRoot is the first message of the thread this one belongs to.
+	ThreadRoot   string `json:"thread_root,omitempty"`
+	ThreadCount  int    `json:"thread_count,omitempty"`
+	BookmarkedAt int64  `json:"bookmarked_at,omitempty"`
+
+	// ChatTitle lets search results name the chat.
+	ChatTitle string `json:"chat_title,omitempty"`
+	// ReplyToID is the internal reference used when writing.
+	ReplyToID string `json:"-"`
+}
+
+// Forwarded marks a message the sender passed on from somewhere else.
+type Forwarded struct {
+	// From is who or what it came from, when the network says so.
+	From string `json:"from,omitempty"`
+}
+
+// ContactCard is a shared contact: a vCard message, or a contact the network sends.
+type ContactCard struct {
+	Name   string         `json:"name"`
+	Org    string         `json:"org,omitempty"`
+	Phones []ContactPhone `json:"phones,omitempty"`
+	Emails []string       `json:"emails,omitempty"`
+}
+
+// ContactPhone is one number on a card. Number is as written; Digits is the
+// same number with digits only, which can be looked up on a network.
+type ContactPhone struct {
+	Number string `json:"number"`
+	Label  string `json:"label,omitempty"`
+	// Digits is the number in international form (+ and digits), for lookups.
+	Digits string `json:"digits,omitempty"`
+}
+
+// MediaURL is the API path of a stored media object.
+func MediaURL(id string) string {
+	if id == "" {
+		return ""
+	}
+	return "/v1/media/" + id
+}
+
+// LoginStep is one step of connecting an account, rendered by the UI.
+type LoginStep struct {
+	LoginID      string         `json:"login_id"`
+	Type         string         `json:"type"`
+	StepID       string         `json:"step_id"`
+	Instructions string         `json:"instructions"`
+	Display      *LoginDisplay  `json:"display,omitempty"`
+	Fields       []LoginField   `json:"fields,omitempty"`
+	Cookies      *LoginCookies  `json:"cookies,omitempty"`
+	WebAuthn     *LoginWebAuthn `json:"webauthn,omitempty"`
+	Complete     *LoginComplete `json:"complete,omitempty"`
+	Error        string         `json:"error,omitempty"`
+	// HelpURL is a page the user needs for this step.
+	HelpURL string `json:"help_url,omitempty"`
+}
+
+type LoginDisplay struct {
+	Type      string `json:"type"`
+	Data      string `json:"data,omitempty"`
+	ImageURL  string `json:"image_url,omitempty"`
+	CanCancel bool   `json:"can_cancel,omitempty"`
+}
+
+type LoginOption struct {
+	Value string `json:"value"`
+	Label string `json:"label"`
+}
+
+type LoginField struct {
+	ID           string        `json:"id"`
+	Type         string        `json:"type"`
+	Name         string        `json:"name"`
+	Description  string        `json:"description,omitempty"`
+	Placeholder  string        `json:"placeholder,omitempty"`
+	DefaultValue string        `json:"default_value,omitempty"`
+	Optional     bool          `json:"optional,omitempty"`
+	Pattern      string        `json:"pattern,omitempty"`
+	Options      []LoginOption `json:"options,omitempty"`
+}
+
+type LoginCookieSource struct {
+	Type            string `json:"type"`
+	Name            string `json:"name"`
+	CookieDomain    string `json:"cookie_domain,omitempty"`
+	RequestURLRegex string `json:"request_url_regex,omitempty"`
+}
+
+type LoginCookieField struct {
+	ID       string              `json:"id"`
+	Required bool                `json:"required"`
+	Sources  []LoginCookieSource `json:"sources"`
+}
+
+type LoginCookies struct {
+	URL               string             `json:"url"`
+	UserAgent         string             `json:"user_agent,omitempty"`
+	WaitForURLPattern string             `json:"wait_for_url_pattern,omitempty"`
+	ExtractJS         string             `json:"extract_js,omitempty"`
+	Fields            []LoginCookieField `json:"fields"`
+}
+
+type LoginWebAuthn struct {
+	URL       string `json:"url,omitempty"`
+	PublicKey any    `json:"public_key,omitempty"`
+}
+
+type LoginComplete struct {
+	AccountID string `json:"account_id"`
+}
+
+// LoginSubmit is the user's answer to a login step.
+type LoginSubmit struct {
+	StepID   string            `json:"step_id"`
+	Fields   map[string]string `json:"fields,omitempty"`
+	Cookies  map[string]string `json:"cookies,omitempty"`
+	WebAuthn json.RawMessage   `json:"webauthn,omitempty"`
+}
+
+// Upload is a file the user attaches to a message.
+type Upload struct {
+	Path string // temporary file, owned by the caller
+	// MediaID is set instead of Path for a file that is already stored.
+	MediaID string
+	Name    string
+	Mime    string
+	Size    int64
+
+	Voice      bool
+	Sticker    bool
+	DurationMS int
+	Waveform   []int
+	Width      int
+	Height     int
+}
+
+// AttachmentKind maps a MIME type to an attachment kind.
+func AttachmentKind(mimeType string) string {
+	major, _, _ := strings.Cut(mimeType, "/")
+	switch major {
+	case "image", "video", "audio":
+		return major
+	}
+	return "file"
+}

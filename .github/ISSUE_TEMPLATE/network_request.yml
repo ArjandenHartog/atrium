@@ -1,0 +1,36 @@
+name: Network request
+description: Ask for support for a new messaging network.
+labels: [network, triage]
+body:
+  - type: input
+    id: network
+    attributes:
+      label: Network name
+    validations:
+      required: true
+  - type: input
+    id: connector
+    attributes:
+      label: Existing bridgev2 connector
+      description: Link to a mautrix bridgev2 connector for this network, if you know one.
+  - type: dropdown
+    id: login
+    attributes:
+      label: How do you log in to the network?
+      multiple: true
+      options: [QR code, Pairing code, Phone number and code, Username and password, Browser cookies, Passkey, Other, I do not know]
+  - type: textarea
+    id: why
+    attributes:
+      label: Why do you need it?
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Known risks, terms of service concerns, API limits or anything else that matters.
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Contribution
+      options:
+        - label: I can help build or test this connector.

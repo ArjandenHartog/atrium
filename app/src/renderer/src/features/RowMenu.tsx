@@ -1,0 +1,338 @@
+import {
+  AppWindow,
+  Archive,
+  ArchiveRestore,
+  BellOff,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Download,
+  Eye,
+  EyeOff,
+  LogOut,
+  Mail,
+  MailOpen,
+  Pencil,
+  Pin,
+  PinOff,
+  ShieldAlert,
+  Sparkles,
+  Tag,
+  Trash2,
+  UserCheck,
+  UserX,
+  ArrowDownToLine,
+  type LucideIcon,
+} from 'lucide-react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react'
+import { useDismiss } from '@/hooks/useDismiss'
+import { keysOf, showCombo, type HotkeyId } from '@/lib/hotkeys'
+import type { Conversation } from '@/lib/merge'
+import { privacyOf } from '@/lib/prefs'
+import { snoozePresets } from '@/lib/time'
+import { useStore } from '@/store'
+import {
+  acceptRequest,
+  can,
+  confirmBlock,
+  confirmDelete,
+  confirmLeave,
+  exportConversation,
+  hasOwnWindow,
+  isMentionsOnly,
+  muteFor,
+  onlyMentions,
+  openOwnWindow,
+  toggleRead,
+  unmute,
+  useAiReady,
+} from './chatActions'
+
+type View = 'main' | 'mute' | 'later' | 'export'
+
+interface ItemProps {
+  icon: LucideIcon
+  label: string
+  hotkey?: HotkeyId
+  checked?: boolean
+  danger?: boolean
+  more?: boolean
+  onClick: () => void
+}
+
+function Item({ icon: Icon, label, hotkey, checked, danger, more, onClick }: ItemProps) {
+  const custom = useStore((s) => s.prefs.hotkeys)
+  const keys = hotkey ? showCombo(keysOf(hotkey, custom)) : ''
+  return (
+    <button
+      type="button"
+      className={`menu-item ${danger ? 'danger' : ''}`}
+      role={checked === undefined ? undefined : 'menuitemcheckbox'}
+      aria-checked={checked}
+      onClick={onClick}
+    >
+      <Icon size={15} aria-hidden="true" />
+      <span className="truncate">{label}</span>
+      {checked && <Check size={14} className="menu-check" aria-hidden="true" />}
+      {more ? (
+        <ChevronRight size={14} className="menu-more" aria-hidden="true" />
+      ) : (
+        keys && <span className="hint">{keys}</span>
+      )}
+    </button>
+  )
+}
+
+const Separator = () => <div className="menu-sep" role="separator" />
+
+/** Every action on one chat or person. The same list shows in the inbox, header and details. */
+export function ChatMenu({
+  conversation: c,
+  close,
+}: {
+  conversation: Conversation
+  close: () => void
+}) {
+  const [view, setView] = useState<View>('main')
+  const root = useRef<HTMLDivElement>(null)
+  const ai = useAiReady()
+  const incognito = useStore((s) => !privacyOf(s.prefs, c.key).receipts)
+  const s = useStore.getState()
+  const done = (run: () => void) => () => {
+    close()
+    run()
+  }
+
+  useEffect(() => {
+    if (view !== 'main')
+      root.current?.querySelector<HTMLElement>('button')?.focus({ preventScroll: true })
+  }, [view])
+
+  const back = (title: string) => (
+    <button type="button" className="menu-item menu-back" onClick={() => setView('main')}>
+      <ChevronLeft size={15} aria-hidden="true" />
+      <span>{title}</span>
+    </button>
+  )
+
+  if (view === 'mute') {
+    const muted = c.muted || isMentionsOnly(c)
+    return (
+      <div ref={root}>
+        {back('Mute')}
+        {muted && <Item icon={BellOff} label="Unmute" onClick={done(() => unmute(c))} />}
+        <Item icon={BellOff} label="For 1 hour" onClick={done(() => muteFor(c, 1))} />
+        <Item icon={BellOff} label="For 8 hours" onClick={done(() => muteFor(c, 8))} />
+        <Item icon={BellOff} label="For 1 week" onClick={done(() => muteFor(c, 24 * 7))} />
+        <Item icon={BellOff} label="Until I unmute" onClick={done(() => muteFor(c, null))} />
+        {c.kind !== 'dm' && (
+          <Item
+            icon={BellOff}
+            label="Only when I am mentioned"
+            checked={isMentionsOnly(c)}
+            onClick={done(() => onlyMentions(c, !isMentionsOnly(c)))}
+          />
+        )}
+      </div>
+    )
+  }
+
+  if (view === 'later') {
+    return (
+      <div ref={root}>
+        {back('Remind me later')}
+        {c.snoozedUntil !== null && (
+          <Item icon={Clock} label="Bring back now" onClick={done(() => s.unsnooze(c.key))} />
+        )}
+        {snoozePresets(Date.now()).map((p) => (
+          <button
+            key={p.id}
+            type="button"
+            className="menu-item"
+            onClick={done(() => s.snooze(p.at, c.key))}
+          >
+            <Clock size={15} aria-hidden="true" />
+            <span>{p.label}</span>
+            <span className="hint">{p.hint}</span>
+          </button>
+        ))}
+        <Item
+          icon={Clock}
+          label="Pick a date and time…"
+          onClick={done(() => s.openDialog({ type: 'snooze', key: c.key }))}
+        />
+      </div>
+    )
+  }
+
+  if (view === 'export') {
+    return (
+      <div ref={root}>
+        {back('Export chat')}
+        <Item
+          icon={Download}
+          label="As text (.txt)"
+          onClick={done(() => void exportConversation(c, 'txt'))}
+        />
+        <Item
+          icon={Download}
+          label="As JSON (.json)"
+          onClick={done(() => void exportConversation(c, 'json'))}
+        />
+      </div>
+    )
+  }
+
+  const dm = c.kind === 'dm'
+  return (
+    <div ref={root}>
+      {c.request && (
+        <Item icon={UserCheck} label="Accept request" onClick={done(() => acceptRequest(c))} />
+      )}
+      {hasOwnWindow() && (
+        <Item icon={AppWindow} label="Open in own window" onClick={done(() => openOwnWindow(c))} />
+      )}
+      <Item
+        icon={c.unread > 0 ? MailOpen : Mail}
+        label={c.unread > 0 ? 'Mark as read' : 'Mark as unread'}
+        hotkey="unread"
+        onClick={done(() => toggleRead(c))}
+      />
+      <Item
+        icon={incognito ? EyeOff : Eye}
+        label="Read privately"
+        hotkey="incognito"
+        checked={incognito}
+        onClick={done(() => s.toggleIncognito(c.key))}
+      />
+      <Item
+        icon={c.pinned ? PinOff : Pin}
+        label={c.pinned ? 'Unpin' : 'Pin to the top'}
+        hotkey="pin"
+        onClick={done(() => s.togglePin(c.key))}
+      />
+      <Item icon={BellOff} label="Mute" more onClick={() => setView('mute')} />
+      <Item
+        icon={Clock}
+        label="Remind me later"
+        hotkey="later"
+        more
+        onClick={() => setView('later')}
+      />
+      <Item
+        icon={Tag}
+        label="Labels…"
+        hotkey="labels"
+        onClick={done(() => s.openDialog({ type: 'labels', key: c.key }))}
+      />
+      <Separator />
+      <Item
+        icon={ArrowDownToLine}
+        label={c.lowPriority ? 'Back to the inbox' : 'Low priority'}
+        hotkey="low"
+        onClick={done(() => s.toggleLowPriority(c.key))}
+      />
+      <Item
+        icon={c.archived ? ArchiveRestore : Archive}
+        label={c.archived ? 'Move to inbox' : 'Archive'}
+        hotkey="archive"
+        onClick={done(() => (c.archived ? s.unarchive(c.key) : s.archive(c.key)))}
+      />
+      <Separator />
+      <Item
+        icon={Pencil}
+        label="Rename…"
+        onClick={done(() => s.openDialog({ type: 'rename', key: c.key }))}
+      />
+      {ai && (
+        <Item
+          icon={Sparkles}
+          label="Summarize"
+          onClick={done(() => s.openDialog({ type: 'summary', key: c.key }))}
+        />
+      )}
+      <Item icon={Download} label="Export chat" more onClick={() => setView('export')} />
+      {(can(c, 'leave') || can(c, 'block') || can(c, 'report') || can(c, 'delete_chat')) && (
+        <Separator />
+      )}
+      {!dm && can(c, 'leave') && (
+        <Item icon={LogOut} label="Leave group" danger onClick={done(() => confirmLeave(c))} />
+      )}
+      {dm && can(c, 'block') && (
+        <Item icon={UserX} label="Block" danger onClick={done(() => confirmBlock(c, false))} />
+      )}
+      {dm && can(c, 'report') && (
+        <Item
+          icon={ShieldAlert}
+          label="Report and block"
+          danger
+          onClick={done(() => confirmBlock(c, true))}
+        />
+      )}
+      {can(c, 'delete_chat') && (
+        <Item icon={Trash2} label="Delete chat" danger onClick={done(() => confirmDelete(c))} />
+      )}
+    </div>
+  )
+}
+
+interface ContextProps {
+  x: number
+  y: number
+  label: string
+  onClose: () => void
+  children: ReactNode
+}
+
+/** A menu at the pointer, kept inside the window. Arrow keys move, Escape gives focus back. */
+export function ContextMenu({ x, y, label, onClose, children }: ContextProps) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [at, setAt] = useState({ left: x, top: y })
+  useDismiss(ref, true, onClose)
+
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const { width, height } = el.getBoundingClientRect()
+    setAt({
+      left: Math.max(8, Math.min(x, window.innerWidth - width - 8)),
+      top: Math.max(8, Math.min(y, window.innerHeight - height - 8)),
+    })
+  }, [x, y])
+
+  useEffect(() => {
+    const before = document.activeElement as HTMLElement | null
+    ref.current?.querySelector<HTMLElement>('button:not(:disabled)')?.focus({ preventScroll: true })
+    return () => before?.focus?.({ preventScroll: true })
+  }, [])
+
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+    event.preventDefault()
+    const items = [...(ref.current?.querySelectorAll<HTMLElement>('button:not(:disabled)') ?? [])]
+    const index = items.indexOf(document.activeElement as HTMLElement)
+    items[(index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus()
+  }
+
+  return (
+    <div
+      ref={ref}
+      role="group"
+      aria-label={label}
+      className="menu context"
+      style={at}
+      onKeyDown={onKeyDown}
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      {children}
+    </div>
+  )
+}

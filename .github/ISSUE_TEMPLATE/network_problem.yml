@@ -1,0 +1,48 @@
+name: Network problem
+description: Login, sync or sending fails for one network.
+labels: [network, bug, triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not paste tokens, cookies, QR codes, pairing codes, phone numbers or private messages. They give access to your account. Redact logs before attaching them. Atrium is early software and not yet tested with real accounts on every network, so reports like this are valuable.
+  - type: dropdown
+    id: network
+    attributes:
+      label: Network
+      options: [WhatsApp, Telegram, Instagram, Messenger, LinkedIn, Slack, Google Messages, X, Bluesky]
+    validations:
+      required: true
+  - type: dropdown
+    id: stage
+    attributes:
+      label: Where does it fail?
+      options: [Login, Initial sync or backfill, Receiving messages, Sending messages, Media, Reconnecting after a while, Other]
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: What you see in the app, and the message shown in the account health panel.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Atrium version
+      description: Shown in Settings > About.
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options: [Windows, macOS, Linux, Other]
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Redacted log lines
+      render: text

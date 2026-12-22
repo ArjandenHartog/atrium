@@ -1,0 +1,74 @@
+# Packaging for Atrium. Build the app first (npm run build) and put the core for the target
+# platform in ../core/bin (make core, or one folder of make core-dist). See app/README.md.
+appId: chat.atrium.app
+productName: Atrium
+copyright: Copyright (c) Atrium contributors
+artifactName: ${productName}-${version}-${os}-${arch}.${ext}
+
+directories:
+  output: release
+  buildResources: build
+
+# The renderer is bundled by Vite and the main process only uses Electron and Node, so no
+# node_modules ship with the app.
+files:
+  - out/**/*
+  - package.json
+  - '!node_modules'
+
+extraResources:
+  - from: ../core/bin
+    to: core
+    filter:
+      - atriumd
+      - atriumd.exe
+  - from: resources
+    to: resources
+    filter:
+      - '*.png'
+
+asar: true
+# Fuses are flipped when the app is packed. The app never runs as a plain Node program, never
+# honours NODE_OPTIONS or --inspect, encrypts cookies, checks its asar and loads code only from it.
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableCookieEncryption: true
+  onlyLoadAppFromAsar: true
+  enableEmbeddedAsarIntegrityValidation: true
+  grantFileProtocolExtraPrivileges: false
+beforePack: scripts/before-pack.cjs
+
+win:
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: portable
+      arch: [x64]
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  deleteAppDataOnUninstall: false
+portable:
+  artifactName: ${productName}-${version}-portable.${ext}
+
+mac:
+  icon: build/icon.png
+  category: public.app-category.social-networking
+  target:
+    - target: dmg
+    - target: zip
+dmg:
+  artifactName: ${productName}-${version}-${arch}.${ext}
+
+linux:
+  icon: build/icon.png
+  category: Network;InstantMessaging;Chat
+  maintainer: Atrium contributors
+  synopsis: One calm inbox for all your chats
+  target:
+    - AppImage
+    - deb

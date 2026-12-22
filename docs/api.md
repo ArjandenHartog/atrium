@@ -1,0 +1,373 @@
+# Local API
+
+The Atrium core (`atriumd`) serves a small HTTP and WebSocket API on your own computer. The desktop app is its main client, and your own scripts can be one too. This page lists every route, what it takes and what it returns. The code is in `core/internal/api`, the shapes are in `core/internal/model` and, for TypeScript, in `app/src/renderer/src/api/types.ts`.
+
+Everything on this page was checked against a core started with `atriumd --demo`. The optional sync account has its own routes, described in [sync.md](sync.md).
+
+Contents: [Start and connect](#start-and-connect) · [Access rules](#access-rules) · [Conventions](#conventions) · [Routes](#routes) · [Events](#events) · [Examples](#examples)
+
+## Start and connect
+
+```sh
+atriumd --demo            # sample data, connects to nothing, data is deleted on exit
+atriumd --data-dir ./data # real data in ./data
+```
+
+Flags: `--data-dir`, `--addr` (default `127.0.0.1:0`, loopback only), `--log-level`, `--allow-origin` (extra browser origins for development), `--demo`, `--with-parent` (exit when stdin closes, used by the app) and `--version`.
+
+On start the core prints one line on stdout. Read it to find the port and the token:
+
+```json
+{"event":"ready","port":63649,"token":"<random, new on every start>","version":"0.1.0-dev"}
+```
+
+The token changes on every start and exists only in memory. Treat it like a password: do not log it or paste it into a bug report.
+
+## Access rules
+
+Every request must pass three checks, in this order. A failure answers before any route runs.
+
+1. **Host.** The `Host` header must be `127.0.0.1`, `localhost` or `::1`, whatever the port. Anything else gets `403 forbidden`. This stops DNS rebinding.
+2. **Origin.** A request without an `Origin` header (curl, scripts, the Electron main process) passes. A request with one must use `atrium://app` (the packaged app) or an origin given with `--allow-origin`. Otherwise `403 forbidden_origin`. Allowed origins get CORS headers, and an `OPTIONS` preflight answers `204`.
+3. **Token.** Send `Authorization: Bearer <token>`. Compared in constant time, wrong or missing gives `401 unauthorized`. Browsers cannot set headers on `<img>` and WebSocket requests, so two routes take a limited value in the URL instead of the token:
+   - `GET /v1/stream` takes `?ticket=<ticket>`. A ticket comes from `POST /v1/stream/ticket` (sent with the bearer token) as `{ticket, expires_in}`. It works once and for 30 seconds, only on the stream, so a URL in a log holds nothing that is still valid. The API token in the stream URL is refused. A client that can set headers (curl, Node scripts) may open the stream with the bearer token directly.
+   - `GET /v1/media/{id}` takes `?token=<media token>`, a separate value derived from the token: `hex(HMAC-SHA256(key = token, message = "atrium-media-v1"))`. It opens media and nothing else, so a media URL that ends up in a log or a copied link gives away no other part of the API. The API token itself is refused in a media URL, and the media token is refused everywhere else (also as a bearer token and on the stream), and a stream ticket works nowhere else.
+
+The core refuses to listen on anything but a loopback address, and refuses a token shorter than 16 characters.
+
+Responses carry `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`. JSON answers are sent with `Cache-Control: no-store`.
+
+## Conventions
+
+- JSON in, JSON out, UTF-8. Request bodies are limited to 1 MiB (file uploads to the file limit, see "Media").
+- Times are Unix milliseconds. IDs are opaque strings.
+- `204 No Content` means success without a body.
+- Fields that are empty are left out of the JSON (for example `avatar_url`, `muted_until`).
+- `client_txn_id` is an ID you make up for a message you send. The core returns it on the message, so you can match your optimistic copy to the real one, and a retry with the same value is recognised.
+- Media in answers is a relative URL such as `/v1/media/<id>`. Prefix it with the base URL.
+- What a chat can do depends on its network. Read `capabilities` on the chat: when a capability is `false` the route answers `400` instead of trying.
+
+### Errors
+
+```json
+{"error":{"code":"bad_request","message":"The message is empty"}}
+```
+
+| Status | `code` | Meaning |
+| --- | --- | --- |
+| 400 | `bad_request` | The input is not valid, or the network cannot do this. The message says what to change. |
+| 401 | `unauthorized` | Missing or wrong token. |
+| 403 | `forbidden` | Unexpected `Host` header. |
+| 403 | `forbidden_origin` | The `Origin` is not allowed. |
+| 404 | `not_found` | The thing does not exist (also: unknown media ID). |
+| 422 | `failed` | The request was fine but the action failed, for example the network refused it. The message is a sentence for people. |
+
+## Routes
+
+`{id}` is a path parameter. Unless said otherwise a successful route returns the changed object.
+
+### Status
+
+| Route | Answer |
+| --- | --- |
+| `GET /v1/health` | `{version, uptime_ms, demo, accounts: {total, healthy}}`. `healthy` counts `connected` and `backfilling`. |
+| `GET /v1/networks` | List of `Network`: `{id, name, letter, color, status: "available" \| "planned", login_flows: [{id, name, description}]}`. Available networks come first. |
+
+### Accounts and logins
+
+| Route | Body | Answer |
+| --- | --- | --- |
+| `GET /v1/accounts` | | List of `Account`: `{id, network, display_name, handle, avatar_url?, custom_name?, state, state_message?, last_event_at?}`. `custom_name` is a name the user gave the account; show it next to the network wherever two accounts of one network exist. `state` is `connecting`, `connected`, `backfilling`, `transient_disconnect`, `bad_credentials`, `logged_out` or `unknown`. |
+| `PATCH /v1/accounts/{id}` | `{custom_name}` | The account. At most 40 characters on one line, empty clears. |
+| `POST /v1/accounts/{id}/reconnect` | | The account. |
+| `DELETE /v1/accounts/{id}` | | `204`. Logs out and removes the local data of this account. |
+| `POST /v1/logins` | `{network, flow_id}` | A `LoginStep`. |
+| `POST /v1/logins/{id}/submit` | `{step_id, fields?, cookies?, webauthn?}` | The next `LoginStep`. |
+| `POST /v1/logins/{id}/wait` | `{step_id}` | The next `LoginStep`, when a `display_and_wait` step (QR code) finishes or changes. Long poll. |
+| `DELETE /v1/logins/{id}` | | `204`. Cancels the login. |
+
+`{id}` of a login is the `login_id` of the step. A `LoginStep` is `{login_id, type, step_id, instructions, ...}`:
+
+| `type` | Extra fields | What to do |
+| --- | --- | --- |
+| `user_input` | `fields: [{id, type, name, description?, placeholder?, default_value?, optional?, pattern?, options?}]` | Ask the user, then `submit` with `fields: {<id>: <value>}`. |
+| `cookies` | `cookies: {url, user_agent?, wait_for_url_pattern?, extract_js?, fields: [{id, required, sources}]}` | Open a sign-in page in an isolated window, collect the values, then `submit` with `cookies: {<id>: <value>}`. |
+| `display_and_wait` | `display: {type: "qr" \| "emoji" \| "code" \| "nothing", data?, image_url?, can_cancel?}` | Show it and call `wait`. |
+| `webauthn` | `webauthn: {url?, public_key}` | Answer with `webauthn` in `submit`. |
+| `complete` | `complete: {account_id}` | Done. |
+
+A step can also carry `error` (the network rejected the last answer, the same step can be retried) and `help_url`. Some networks need one-time setup before the first login (for example personal API keys for Telegram). That arrives as an ordinary `user_input` step. Every step change is also published as a `login.updated` event.
+
+### People and new chats
+
+| Route | Body | Answer |
+| --- | --- | --- |
+| `GET /v1/accounts/{id}/people` | | List of `Person`: `{id, name, handle?, avatar_url?, contact_id?, chat_id?, admin?, is_me?}`. People this account knows. |
+| `POST /v1/accounts/{id}/people/find` | `{identifier}` | One `Person`. `identifier` is a phone number, username or email address, 1 to 200 characters. `404` when nobody is found. |
+| `POST /v1/accounts/{id}/chats` | `{person_id}` | The `Chat` (existing or new) with that person. |
+| `GET /v1/accounts/{id}/groups` | | List of `GroupSpec`: `{type, name_needed, name_used, min_people, max_people?}`. The kinds of group this network lets you create. |
+| `POST /v1/accounts/{id}/groups` | `{type, name?, people: [person_id]}` | The new `Chat`. |
+
+### Chats
+
+`GET /v1/chats` takes `filter` (`inbox` is the default, `unread`, `later`, `archived` or `all`), `network`, `limit` (default 200, at most 1000) and `cursor`. It answers `{chats, next_cursor?}`. Pinned chats come first, then by last activity. Use `next_cursor` as `cursor` for the next page.
+
+| Route | Body | Answer |
+| --- | --- | --- |
+| `GET /v1/chats/{id}` | | The `Chat`. |
+| `PATCH /v1/chats/{id}` | Any of `archived`, `pinned`, `low_priority`, `mentions_only` (booleans), `muted_until`, `snoozed_until` (ms, `-1` mutes for ever, `null` clears) and `custom_title` (at most 100 characters, empty clears). Unknown fields are refused. | The `Chat`. |
+| `PATCH /v1/chats` | `{ids, patch}`: up to 5,000 chat IDs and a patch with the same fields as above. | `{results: [{id, ok, error?}]}`. All chats are changed in one transaction, a chat that does not exist gets `error: "not_found"`. The change goes out as `chats.updated` events (500 chats each), not one event per chat. Local state only; nothing is sent to a network. |
+| `POST /v1/chats/{id}/read` | optional `{receipt: false}` | The `Chat`. With `receipt: false` the other side is not told you read it. |
+| `POST /v1/chats/{id}/unread` | | The `Chat`. |
+| `POST /v1/chats/{id}/typing` | `{typing: bool}` | `204`. Does nothing when the network has no typing indicators. |
+| `PUT /v1/chats/{id}/labels` | `{labels: [label_id]}` | The `Chat`. Replaces the labels. |
+| `GET /v1/chats/{id}/receipts` | | List of `Receipt`: `{chat_id, person_id, name, avatar_url?, read_up_to}`. How far each person has read. |
+| `GET /v1/chats/{id}/export` | query `format=txt` (default) or `json` | The whole chat as a file, streamed. `json` is `{"chat": {...}, "messages": [...]}`. |
+| `GET /v1/chats/{id}/members` | | List of `Person`. The user comes first, then admins, then by name. |
+| `POST /v1/chats/{id}/members` | `{person_id}` | The `Chat`. Needs `capabilities.invite`. |
+| `DELETE /v1/chats/{id}/members/{person}` | | The `Chat`. Needs `capabilities.remove_members`. |
+| `POST /v1/chats/{id}/rename` | `{name}` | The `Chat`. Needs `capabilities.rename`; the name is 1 to 100 characters. |
+| `PUT /v1/chats/{id}/avatar` | The image as the raw body (PNG, JPEG, GIF or WebP, up to 8 MB) | The `Chat`. Sets the group photo. Needs `capabilities.set_avatar`. |
+| `DELETE /v1/chats/{id}/avatar` | | The `Chat`. Removes the group photo. Needs `capabilities.set_avatar`. |
+| `POST /v1/chats/{id}/leave` | | `204`. Needs `capabilities.leave`. |
+| `POST /v1/chats/{id}/accept` | | The `Chat`. Accepts a message request (`request: true`). |
+| `POST /v1/chats/{id}/block` | `{block: bool, report: bool}` | The `Chat`. Needs `capabilities.block`, and `report` needs `capabilities.report`. |
+| `POST /v1/chats/{id}/disappearing` | `{seconds}` | The `Chat`. `0` turns it off, other values must be in `capabilities.disappearing`. |
+| `DELETE /v1/chats/{id}` | | `204`. Needs `capabilities.delete_chat`, otherwise archive the chat. |
+
+The `export` route writes headers first. If it fails halfway the connection is aborted, so a client never mistakes half a file for a whole one.
+
+### Read-only chats, forwarded messages and contacts
+
+- `Chat.read_only` is `true` when the user may not write there (a channel, or an announcement group where only admins post). Sending answers `400`; the composer should show one line instead. `capabilities.react` is `false` when reactions are closed too.
+- `Message.forwarded` is `{from?}` for a forwarded message; `from` is the original sender or chat when the network tells it. `text` holds the forwarded text only.
+- `Message.contacts` is a list of shared contact cards `{name, org?, phones: [{number, label?, digits}], emails?}` and the message has `kind: "contact"`. To start a chat with a number use `POST /v1/accounts/{id}/people/find` with the number, then `POST /v1/accounts/{id}/chats`.
+- `GroupSpec.avatar_used` says whether the network takes a photo when a group is created; set it afterwards with `PUT /v1/chats/{id}/avatar`.
+
+### Sending
+
+All send routes return the new `Message`, first with `status: "pending"`. The final status arrives as a `message.upserted` event. Common optional fields, on every send route: `reply_to` (message ID in the same chat), `thread_root` (needs `capabilities.threads`), `mentions: [{person_id, name}]` and `client_txn_id`.
+
+| Route | Body | Notes |
+| --- | --- | --- |
+| `POST /v1/chats/{id}/messages` | `{text}` | Text must not be empty and must fit `capabilities.max_text_length`. |
+| | `{media_id, text?, sticker?}` | Sends a file the core already has, such as a sticker, with `text` as caption. |
+| | multipart form | A file. See below. Needs `capabilities.attachments`. |
+| `POST /v1/chats/{id}/polls` | `{question, options: [text], multiple?}` | Needs `capabilities.polls`. 2 or more distinct options up to `poll_max_options` (12 when not set), each at most 100 characters. |
+| `POST /v1/chats/{id}/location` | `{lat, lng, name?}` | Needs `capabilities.location`. |
+| `POST /v1/messages/{id}/forward` | `{chat_id, client_txn_id?}` | Copies a message to another chat, on any network. Polls and system lines cannot be forwarded. A location becomes a map link when the target has no locations. |
+
+**File upload.** `POST /v1/chats/{id}/messages` with `Content-Type: multipart/form-data`. One part named `file` (its file name and content type are used) and optional text parts: `caption`, `reply_to`, `thread_root`, `client_txn_id`, `mentions` (JSON), `voice` (`true`), `sticker` (`true`), `duration_ms`, `width`, `height` and `waveform` (JSON array of at most 256 numbers from 0 to 1024). `voice` needs `capabilities.voice` and `sticker` needs `capabilities.stickers`. WebM voice recordings are converted to Ogg Opus.
+
+### Messages
+
+`GET /v1/messages` needs `chat_ids` (1 to 20 IDs, comma separated), and takes `before` (a timestamp, to page back) and `limit` (default 50, at most 200). It answers `{messages, has_more}` with the newest `limit` messages before `before`, oldest first. To page back, use the `timestamp` of the first message as `before`. Several chat IDs give one merged timeline.
+
+| Route | Body | Answer |
+| --- | --- | --- |
+| `GET /v1/messages/{id}` | | The `Message`. |
+| `PATCH /v1/messages/{id}` | `{text}` | The edited `Message`. Only your own, needs `capabilities.edit`. |
+| `DELETE /v1/messages/{id}` | | `204`. Only your own, needs `capabilities.delete`. Deleting twice is fine. |
+| `GET /v1/messages/{id}/edits` | | List of `{text, replaced_at}`, the earlier versions. |
+| `GET /v1/messages/{id}/thread` | | The messages of the thread. |
+| `POST /v1/messages/{id}/reactions` | `{key}` | The `Message`. `key` is an emoji, at most 64 bytes. Needs `capabilities.react`. |
+| `DELETE /v1/messages/{id}/reactions/{key}` | | The `Message`. URL-encode the emoji. |
+| `POST /v1/messages/{id}/vote` | `{answers: [option_id]}` | The `Message`. At most `max_choices` answers. An empty list takes the vote back. |
+| `POST /v1/messages/{id}/refresh` | | The `Message`, with fresh poll results. |
+| `PUT /v1/messages/{id}/bookmark` | | The `Message`, with `bookmarked_at`. |
+| `DELETE /v1/messages/{id}/bookmark` | | The `Message`, without it. |
+| `GET /v1/bookmarks` | | List of bookmarked `Message`. |
+
+A `Message` has `id`, `chat_id`, `account_id`, `network`, `sender: {id, name, is_me, avatar_url?}`, `timestamp`, `kind` (`text`, `media`, `poll`, `location`, `notice` or `system`), `text`, `html?`, `attachments`, `reply_to?`, `reactions`, `edited_at?`, `deleted?`, `status` (`pending`, `sent`, `delivered`, `read` or `failed`), `error?`, `client_txn_id?`, `poll?`, `location?`, `previews?`, `thread_root?`, `thread_count?` and `bookmarked_at?`. Search and bookmark results also carry `chat_title`.
+
+An `Attachment` is `{id, kind: "image" | "video" | "audio" | "file" | "sticker", mime, name, size?, width?, height?, duration_ms?, voice?, waveform?, url, state?, retry_ref?}`. `state` is left out for a stored file. `"too_large"` and `"low_disk"` say that a received file was not downloaded (`id` and `url` are then empty); `retry_ref` is set for `low_disk` and goes to `POST /v1/messages/{id}/retry-media`.
+
+### Media
+
+`GET /v1/media/{id}` serves a stored file, with range requests. The ID is the SHA-256 of the content, so the answer never changes and is cached for a year (`ETag` is the ID, so a revalidation is answered with 304). `?w=<pixels>` asks for a thumbnail of a JPEG or PNG: the width is rounded up to 64, 128, 256 or 512, the thumbnail is made once and cached on disk, and a photo that is not larger than that, has an EXIF rotation, is too large to decode safely (24 megapixels) or is not a JPEG or PNG is served as the original. Only images, audio and video are shown inline. Anything else (SVG and HTML in particular, since they come from strangers) is sent as `application/octet-stream` with `Content-Disposition: attachment`. Every response has `Content-Security-Policy: default-src 'none'; sandbox`.
+
+**File limits.** A file is kept up to 2 GiB (2,147,483,648 bytes), in both directions, or the network's own limit when that is lower (`capabilities.max_file_size`, 0 when the network does not say). A file over the limit is refused: sending answers `413` with code `too_large` and a message that names both sizes; a received one stays in the chat as an attachment with `state: "too_large"`. Downloads by themselves also stop while less than 2 GiB of disk space is free (the free space is kept, whatever the size of the file): sending answers `507` with code `low_disk`, and a received file shows `state: "low_disk"`. Nothing that is already stored is removed to make room. `ATRIUM_MAX_FILE_MB` and `ATRIUM_MIN_FREE_MB` change the two numbers.
+
+| Route | Body | Answer |
+| --- | --- | --- |
+| `POST /v1/messages/{id}/retry-media` | `{ref}` (the `retry_ref` of the attachment) | The `Message`, with the file stored. `413`/`507` when it is still too large or there is still too little room; `410` (code `gone`) when the download cannot be started again from here (Atrium was restarted since, or more than 200 later files were refused): open the file in the network's own app. |
+
+A received file is written to disk while it downloads and stops at the limit, so a huge file never fills the disk or the memory. Where a network connector only offers whole files in memory (`DownloadMedia`, used to send a stored file), the size is checked first, so at most 2 GiB is held at once; that is the remaining limit.
+
+### Contacts and search
+
+A contact is one person, merged across networks: `{id, display_name, avatar_url?, identities: [{account_id, network, remote_id, name, handle?, avatar_url?}]}`.
+
+| Route | Body | Answer |
+| --- | --- | --- |
+| `GET /v1/contacts` | query `q`, `limit` (default 500, at most 1000) | List of `Contact`, by name. `q` matches names and handles. |
+| `GET /v1/contacts/{id}` | | The `Contact`. |
+| `PATCH /v1/contacts/{id}` | `{display_name}` | The `Contact`. At most 100 characters, empty goes back to the network name. |
+| `POST /v1/contacts/merge` | `{contact_ids: [a, b, ...]}` | The merged `Contact`. At least two different, existing contacts. |
+| `POST /v1/contacts/{id}/unmerge` | `{account_id?, remote_id}` | `{contact, split}`: what is left and the new contact. |
+| `GET /v1/contacts/suggestions` | | List of `{id, contact_ids: [a, b], reason}`. |
+| `POST /v1/contacts/suggestions/{id}/dismiss` | | `204`. |
+| `GET /v1/search` | query `q`, `limit` (default 30, at most 100), `chat_ids` | `{chats, contacts, messages}`. |
+
+Search reads filters from `q`: `from:sanne`, `in:whatsapp`, `has:photo` (also `video`, `audio`, `file`, `link`), `before:2026-01-31` and `after:2026-01-31`. Put values with spaces in double quotes. Anything else is plain text. With `chat_ids` (at most 20) only messages of those chats are searched and `chats` and `contacts` are empty.
+
+### Labels, reminders and scheduled messages
+
+| Route | Body | Answer |
+| --- | --- | --- |
+| `GET /v1/labels` | | List of `Label`: `{id, name, color, icon, position, hide_from_inbox, hours?, snoozed_until?}`. |
+| `PUT /v1/labels/{id}` | A `Label` without `id`. | The `Label`. You choose the `id` (letters, digits, `_`, `-`, at most 64), so repeating the request changes nothing. `name` at most 40 characters, `color` like `#4F46E5`, `hours: {days: [0..6], from: "09:00", to: "17:00"}` (0 is Sunday; `to` earlier than `from` runs past midnight). |
+| `DELETE /v1/labels/{id}` | | `204`. |
+| `GET /v1/reminders` | | List of `Reminder`: `{id, chat_id, message_id?, note?, at, if_no_reply, created_at, chat_title?, text?}`. |
+| `PUT /v1/reminders/{id}` | `{chat_id, message_id?, note?, at, if_no_reply?}` | The `Reminder`. `at` within the next year, note at most 500 characters. With `if_no_reply` the reminder is dropped when an answer arrives first. |
+| `DELETE /v1/reminders/{id}` | | `204`. |
+| `GET /v1/scheduled` | | List of `Scheduled`: `{id, chat_id, text, reply_to?, thread_root?, mentions?, send_at, cancel_on_reply, created_at, error?}`. `error` is a reason, or one of two states: `sending` (being handed to the network now) and `interrupted` (the program ended while it was being sent, so it may or may not have gone out; it is never sent again by itself, the person chooses `POST /v1/scheduled/{id}/send` or `DELETE`). |
+| `POST /v1/chats/{id}/scheduled` | `{text, send_at, client_txn_id, cancel_on_reply?, reply_to?, thread_root?, mentions?}` | The `Scheduled`. The `client_txn_id` becomes its `id`. `send_at` within the next year. |
+| `PATCH /v1/scheduled/{id}` | `{text?, send_at?}` | The `Scheduled`. |
+| `DELETE /v1/scheduled/{id}` | | `204`. |
+| `POST /v1/scheduled/{id}/send` | | The sent `Message`. Sends it now. `409 busy` when it is being sent right now. |
+
+### Storage
+
+| Route | Answer |
+| --- | --- |
+| `GET /v1/storage` | `{media_bytes, unused_bytes}`. Unused files are not used by any message or person and are older than an hour. |
+| `POST /v1/storage/clean` | `{freed_bytes}`. Removes the unused files. |
+
+## Events
+
+`GET /v1/stream` is a WebSocket (`ws://127.0.0.1:<port>/v1/stream?ticket=<ticket>`, see Access rules). Every change in the store arrives as one text frame:
+
+```json
+{"seq": 194, "type": "chat.updated", "data": { "...": "the chat" }}
+```
+
+`seq` goes up by one for every event and starts again at every start of the core. After a connection drops, reconnect with `?since=<last seq you saw>` and the core replays what you missed, as long as it is still in its buffer (the last 4096 events).
+
+The first frame is always `hello`:
+
+```json
+{"seq": 194, "type": "hello", "data": {"seq": 194, "resync": false}}
+```
+
+`seq` is the current position. When `resync` is `true` the core could not replay (your `since` is too old, or the core restarted): load everything again with the routes above. A client that falls too far behind is disconnected with close code 1013 and should reconnect. The core pings every 25 seconds.
+
+| `type` | `data` |
+| --- | --- |
+| `hello` | `{seq, resync}` |
+| `account.updated` | the `Account` (also on state changes) |
+| `account.removed` | `{id}`. Its chats go with it, each as a `chat.removed` first. |
+| `chat.updated` | the `Chat` |
+| `chats.updated` | `{chats: [Chat]}`, up to 500 chats changed together (batch patch) |
+| `chat.removed` | `{id}` |
+| `message.upserted` | the `Message`. New, changed (edit, reaction, status, vote, deletion). Replace by `id` or `client_txn_id`. |
+| `typing` | `{chat_id, sender_name, typing}` |
+| `receipt` | the `Receipt` |
+| `contact.updated` | the `Contact` |
+| `contact.removed` | `{id}` (after a merge) |
+| `suggestions.updated` | the full list of merge suggestions |
+| `label.updated` | the `Label` |
+| `label.removed` | `{id}` |
+| `reminder.updated` | the `Reminder` |
+| `reminder.removed` | `{id}` |
+| `reminder.fired` | the `Reminder`. Time to remind the user. |
+| `scheduled.updated` | the `Scheduled` |
+| `scheduled.removed` | `{id}` |
+| `login.updated` | the `LoginStep` of a running login |
+
+Events can arrive twice, or in a different order than the messages were written (backfill brings old messages). A client should treat `message.upserted` as "set this message", and order by `timestamp`. The app does exactly that in `app/src/renderer/src/store/reducers.ts`.
+
+## Examples
+
+Run against `atriumd --demo`. `$B` is `http://127.0.0.1:<port>` and `$TOKEN` the token from the ready line.
+
+```sh
+curl -H "Authorization: Bearer $TOKEN" $B/v1/health
+# {"accounts":{"healthy":5,"total":6},"demo":true,"uptime_ms":7310,"version":"0.1.0-dev"}
+```
+
+Without a token, or from the wrong origin or host:
+
+```sh
+curl $B/v1/health
+# 401 {"error":{"code":"unauthorized","message":"Missing or wrong token"}}
+curl -H "Authorization: Bearer $TOKEN" -H "Origin: https://example.org" $B/v1/health
+# 403 {"error":{"code":"forbidden_origin","message":"This origin may not use the Atrium API"}}
+curl -H "Authorization: Bearer $TOKEN" -H "Host: example.org" $B/v1/health
+# 403 {"error":{"code":"forbidden","message":"Unexpected Host header"}}
+```
+
+List the two newest chats, then the last messages of one:
+
+```sh
+curl -H "Authorization: Bearer $TOKEN" "$B/v1/chats?limit=2"
+# {"chats":[{"id":"cdemo.0","network":"whatsapp","kind":"dm","title":"Sanne Verhoef","unread_count":2,...}, ...],"next_cursor":"2"}
+
+curl -H "Authorization: Bearer $TOKEN" "$B/v1/messages?chat_ids=cdemo.0&limit=2"
+# {"has_more":true,"messages":[{"id":"mdemo9", ... "text":"Can you bring the good coffee? ..."}, {"id":"mdemo10", ...}]}
+```
+
+Send a message, and what an empty one answers:
+
+```sh
+curl -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"text":"On my way","client_txn_id":"txn-1"}' $B/v1/chats/cdemo.0/messages
+# {"id":"mdemo48","chat_id":"cdemo.0",...,"kind":"text","text":"On my way","status":"pending","client_txn_id":"txn-1"}
+
+curl -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"text":"   "}' $B/v1/chats/cdemo.0/messages
+# 400 {"error":{"code":"bad_request","message":"The message is empty"}}
+```
+
+Mute a chat for ever and rename it for yourself, and an unknown field:
+
+```sh
+curl -X PATCH -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"muted_until":-1,"custom_title":"Sanne V."}' $B/v1/chats/cdemo.0
+# the Chat, now with "muted_until":-1 and "title":"Sanne V."
+
+curl -X PATCH -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"colour":1}' $B/v1/chats/cdemo.0
+# 400 {"error":{"code":"bad_request","message":"Unknown field \"colour\""}}
+```
+
+A label with active hours, a reminder and a scheduled message:
+
+```sh
+curl -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"name":"Family","color":"#EC4899","icon":"heart","hours":{"days":[0,6],"from":"09:00","to":"21:00"}}' \
+  $B/v1/labels/family
+# {"id":"family","name":"Family",...,"hours":{"days":[0,6],"from":"09:00","to":"21:00"}}
+
+curl -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"chat_id":"cdemo.0","note":"Ask about Friday","at":1797892580000,"if_no_reply":true}' $B/v1/reminders/r1
+
+curl -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"text":"Happy birthday!","send_at":1797896180000,"client_txn_id":"sch-1"}' $B/v1/chats/cdemo.0/scheduled
+# {"id":"sch-1","chat_id":"cdemo.0","text":"Happy birthday!","send_at":1797896180000,"cancel_on_reply":false,...}
+```
+
+A capability that the network lacks, and export as text:
+
+```sh
+curl -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"lat":52.37,"lng":4.9}' $B/v1/chats/cdemo.2/location
+# 400 {"error":{"code":"bad_request","message":"You cannot share a location on this network"}}
+
+curl -H "Authorization: Bearer $TOKEN" "$B/v1/chats/cdemo.0/export?format=txt"
+# Sanne V. (whatsapp)
+#
+# [2026-12-19 19:34] Sanne Verhoef: Are we still on for the lake house weekend?
+# ...
+```
+
+Follow the event stream from Node.js 22 or later (a global `WebSocket`) and replay from sequence 5:
+
+```js
+const { ticket } = await (
+  await fetch(`http://127.0.0.1:${port}/v1/stream/ticket`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } })
+).json()
+const ws = new WebSocket(`ws://127.0.0.1:${port}/v1/stream?ticket=${ticket}&since=5`)
+ws.onmessage = (m) => console.log(JSON.parse(m.data).type)
+// hello, account.updated, contact.updated, ... then live events
+```

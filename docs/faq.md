@@ -1,0 +1,73 @@
+# FAQ
+
+## What is Atrium?
+
+A desktop app that puts your chats from several networks in one calm inbox. It runs on your computer, keeps your messages there and has no server of its own. See the [README](../README.md).
+
+## Is it free?
+
+Yes, and open source under the AGPL-3.0. No paywall, no limit on accounts.
+
+## Do I need an Atrium account?
+
+No. You add your accounts of the networks and that is it. There is an optional sync account for people who want their settings on more than one computer. It is off until you make one, goes through a server you choose and only sees encrypted records. Network sessions and message history are not synced. See [sync.md](sync.md).
+
+## Where are my messages?
+
+In a database on your computer. [privacy.md](privacy.md) lists every file and everything that can leave the computer.
+
+## Does Atrium send anything to you?
+
+No. It has no analytics, no crash reports and no telemetry. It only talks to the networks you connect, and to three services if you choose to use them: an AI service of your choice, a GIF service and GitHub for the update check.
+
+## Which networks work?
+
+WhatsApp, Telegram, Slack, Instagram, Messenger, LinkedIn, Google Messages, X and Bluesky are built in. Signal and Discord are planned. The [README](../README.md) has a table. Atrium is still early and has not yet been tested with real accounts on every network, so expect rough edges, and tell us what you find.
+
+## Can my account be banned?
+
+It can. Atrium is not an official app of any network. Networks may limit, lock or ban accounts that use unofficial clients, and some do. Start with an account you can afford to lose, do not send in bulk, and keep the official app on your phone. Atrium cannot remove this risk.
+
+## Is Atrium made by, or approved by, any of these networks?
+
+No. Names and logos belong to their owners and are only used to show which network a chat belongs to.
+
+## Why does Telegram ask for keys?
+
+Telegram wants every app to use its own `api_id` and `api_hash`. You make them yourself, for free, at my.telegram.org. Atrium asks once and keeps them on your computer.
+
+## Why not Signal and Discord yet?
+
+Signal's connector builds on a Rust library, and Atrium keeps its core in pure Go so it builds the same on every system. We are looking at a clean way to ship it. Discord is planned. See the [roadmap](../ROADMAP.md).
+
+## Does Atrium use Matrix?
+
+Only as a detail of how the connectors are built. They were made for Matrix, so Atrium runs them with a small adapter in the same process. There is no Matrix server and no Matrix account. See [architecture.md](architecture.md).
+
+## Why do two chats of the same person show as one?
+
+When Atrium knows that a person on WhatsApp and on Instagram is the same person, it shows one conversation and says on every message which network it used. You can merge and split contacts yourself.
+
+## Why is it an Electron app?
+
+One codebase for Windows, macOS and Linux with the same behaviour. The speed comes from the local database. See [performance.md](performance.md).
+
+## Can I script it?
+
+Yes. The core has a documented local API: [api.md](api.md). Start `atriumd`, read the port and token it prints, and use any HTTP client.
+
+## Is there a phone app?
+
+No. See the [roadmap](../ROADMAP.md).
+
+## How do I run the core without the app?
+
+Build it with `make core`, then run `core/bin/atriumd --data-dir <folder>`. Add `--demo` for sample data that connects to nothing.
+
+## How do I report a security problem?
+
+Privately. See [SECURITY.md](../SECURITY.md).
+
+## How do I add a network?
+
+See [adding-a-network.md](adding-a-network.md).

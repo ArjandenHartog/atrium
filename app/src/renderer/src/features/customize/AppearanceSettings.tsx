@@ -1,0 +1,744 @@
+import { Check, ChevronRight, Copy, RotateCcw } from 'lucide-react'
+import {
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react'
+import { Avatar } from '@/components/Avatar'
+import { deriveAccent } from '@/lib/accent'
+import { INBOX_WIDTH, readableFont, resolveScheme } from '@/lib/appearance'
+import { ACCENTS, accentHex, PALETTES, paletteFor, type Palette } from '@/lib/palette'
+import { defaultPrefs, type Prefs } from '@/lib/prefs'
+import { formatClock } from '@/lib/time'
+import { useStore } from '@/store'
+import { Group, Problem, Row, Segmented, Switch, type SettingEntry } from '../settings-parts/kit'
+import {
+  chooseAccent,
+  chooseTheme,
+  currentChoice,
+  lookOfPrefs,
+  resetLook,
+  THEME_CHOICES,
+  updatePrefs,
+  type ThemeChoice,
+} from './actions'
+import { decodeLook, encodeLook } from './lookCode'
+
+/** For the settings search: every row of this page. */
+export const appearanceEntries: SettingEntry[] = [
+  {
+    id: 'theme',
+    section: 'appearance',
+    title: 'Theme',
+    words: 'light dark system warm dim black night',
+  },
+  {
+    id: 'accent',
+    section: 'appearance',
+    title: 'Accent colour',
+    words: 'colour color highlight custom',
+  },
+  { id: 'text-size', section: 'appearance', title: 'Text size', words: 'font bigger smaller zoom' },
+  {
+    id: 'density',
+    section: 'appearance',
+    title: 'Density',
+    words: 'compact comfortable spacing tight',
+  },
+  {
+    id: 'message-style',
+    section: 'appearance',
+    title: 'Message style',
+    words: 'bubbles flat lines',
+  },
+  {
+    id: 'bubble-width',
+    section: 'appearance',
+    title: 'Message width',
+    words: 'bubble narrow wide',
+  },
+  {
+    id: 'chat-bg',
+    section: 'appearance',
+    title: 'Chat background',
+    words: 'pattern dots lines wallpaper',
+  },
+  { id: 'avatars', section: 'appearance', title: 'Pictures in chats', words: 'avatars photos' },
+  { id: 'corners', section: 'appearance', title: 'Corners', words: 'round square soft radius' },
+  {
+    id: 'font',
+    section: 'appearance',
+    title: 'Font',
+    words: 'typeface inter system dyslexia readable',
+  },
+  { id: 'logos', section: 'appearance', title: 'Network logos', words: 'badges icons size' },
+  { id: 'clock', section: 'appearance', title: 'Clock', words: 'time 12 24 hour am pm' },
+  { id: 'inbox-width', section: 'appearance', title: 'Inbox width', words: 'list sidebar wider' },
+  {
+    id: 'panel-side',
+    section: 'appearance',
+    title: 'Details panel side',
+    words: 'left right contact',
+  },
+  {
+    id: 'look-code',
+    section: 'appearance',
+    title: 'Share or import a look',
+    words: 'export import copy paste code',
+  },
+]
+
+const usePref = <K extends keyof Prefs>(key: K): Prefs[K] => useStore((s) => s.prefs[key])
+
+/* ---------- Pickers ---------- */
+
+interface RadiosProps<T extends string> {
+  label: string
+  value: T
+  options: { value: T; label: string; art: ReactNode; style?: CSSProperties }[]
+  onChange: (value: T) => void
+  className: string
+  itemClass: string
+}
+
+/** A group of pictures that works like radio buttons: one tab stop, arrow keys choose. */
+function Radios<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+  className,
+  itemClass,
+}: RadiosProps<T>) {
+  const box = useRef<HTMLDivElement>(null)
+  const move = (event: KeyboardEvent): void => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key]
+    if (!step) return
+    event.preventDefault()
+    const at = options.findIndex((o) => o.value === value)
+    const next = options[(at + step + options.length) % options.length]
+    if (!next) return
+    onChange(next.value)
+    const items = box.current?.querySelectorAll<HTMLElement>('[role="radio"]')
+    items?.[options.indexOf(next)]?.focus()
+  }
+  return (
+    <div className={className} role="radiogroup" aria-label={label} ref={box} onKeyDown={move}>
+      {options.map((o) => (
+        <button
+          key={o.value}
+          type="button"
+          role="radio"
+          aria-checked={value === o.value}
+          tabIndex={value === o.value ? 0 : -1}
+          className={itemClass}
+          style={o.style}
+          onClick={() => onChange(o.value)}
+        >
+          {o.art}
+          <span>{o.label}</span>
+        </button>
+      ))}
+    </div>
+  )
+}
+
+function swatchStyle(p: Palette, accent: string): CSSProperties {
+  const t = p.tokens
+  return {
+    '--sw-bg': t.bg,
+    '--sw-rail': t.rail,
+    '--sw-bubble': t.bubble,
+    '--sw-line': t.border,
+    '--sw-accent': accent,
+  } as CSSProperties
+}
+
+function Mini({ palette, accent }: { palette: Palette; accent: string }) {
+  return (
+    <span className="ap-sw" style={swatchStyle(palette, accent)} aria-hidden="true">
+      <i className="sw-rail" />
+      <i className="sw-a" />
+      <i className="sw-b" />
+      <i className="sw-me" />
+    </span>
+  )
+}
+
+function ThemePicker() {
+  const choice = useStore((s) => currentChoice(s.prefs))
+  const accent = usePref('accent')
+  const hex = accentHex(accent) ?? '#4f46e5'
+  const tones = useMemo(() => {
+    const of = (id: string): { palette: Palette; accent: string } => {
+      const palette = PALETTES[id] as Palette
+      return { palette, accent: deriveAccent(hex, palette).accent }
+    }
+    return {
+      light: of('light'),
+      warm: of('warm'),
+      dark: of('dark'),
+      dim: of('dim'),
+      black: of('black'),
+    }
+  }, [hex])
+  const art = (id: ThemeChoice): ReactNode => {
+    if (id === 'system') {
+      return (
+        <span className="ap-split">
+          <Mini {...tones.light} />
+          <Mini {...tones.dark} />
+        </span>
+      )
+    }
+    return <Mini {...tones[id]} />
+  }
+  return (
+    <Radios
+      label="Theme"
+      className="ap-tiles"
+      itemClass="ap-tile"
+      value={choice}
+      onChange={chooseTheme}
+      options={THEME_CHOICES.map(({ id, label }) => ({ value: id, label, art: art(id) }))}
+    />
+  )
+}
+
+function AccentPicker() {
+  const accent = usePref('accent')
+  const theme = usePref('theme')
+  const light = usePref('lightVariant')
+  const dark = usePref('darkVariant')
+  const scheme = resolveScheme(theme)
+  const palette = paletteFor(scheme, scheme === 'dark' ? dark : light)
+  const preset = ACCENTS.find((a) => a.id === accent)
+  const custom = preset ? null : accentHex(accent)
+  const [text, setText] = useState(custom ?? '')
+  const [invalid, setInvalid] = useState(false)
+
+  const onText = (value: string): void => {
+    setText(value)
+    const v = value.startsWith('#') ? value : `#${value}`
+    const ok = /^#[0-9a-f]{6}$/i.test(v)
+    setInvalid(value.length > 0 && !ok && value.replace('#', '').length >= 6)
+    if (ok) chooseAccent(v.toLowerCase())
+  }
+  const pickColour = (value: string): void => {
+    setText(value)
+    setInvalid(false)
+    chooseAccent(value)
+  }
+  const shown = (hex: string): string => deriveAccent(hex, palette).accent
+  const onShown = (hex: string): string => deriveAccent(hex, palette).onAccent
+
+  return (
+    <div className="ap-dots" role="radiogroup" aria-label="Accent colour">
+      {ACCENTS.map((a) => (
+        <button
+          key={a.id}
+          type="button"
+          role="radio"
+          aria-checked={accent === a.id}
+          aria-label={a.label}
+          title={a.label}
+          className="ap-dot"
+          style={{ '--dot': shown(a.hex), '--on-dot': onShown(a.hex) } as CSSProperties}
+          onClick={() => {
+            setText('')
+            setInvalid(false)
+            chooseAccent(a.id)
+          }}
+        >
+          {accent === a.id && <Check size={15} strokeWidth={2.5} aria-hidden="true" />}
+        </button>
+      ))}
+      <span className="ap-custom">
+        <input
+          type="color"
+          aria-label="Pick your own colour"
+          title="Your own colour"
+          value={custom ?? shown(preset?.hex ?? '#4f46e5')}
+          data-chosen={custom ? 'true' : 'false'}
+          onChange={(e) => pickColour(e.target.value)}
+        />
+        <input
+          className="input"
+          value={text}
+          placeholder="#6d5bd0"
+          maxLength={7}
+          spellCheck={false}
+          aria-label="Colour as hex code"
+          aria-invalid={invalid}
+          onChange={(e) => onText(e.target.value.trim())}
+        />
+      </span>
+    </div>
+  )
+}
+
+/* ---------- Preview ---------- */
+
+const SAMPLE_TIME = new Date(2026, 0, 14, 14, 32).getTime()
+
+function Preview() {
+  const compact = usePref('compact')
+  usePref('clock')
+  const time = formatClock(SAMPLE_TIME)
+  const avatar = compact ? 28 : 40
+  const rows = [
+    {
+      name: 'Sanne V.',
+      text: 'I booked the table for seven',
+      nets: ['whatsapp', 'telegram'],
+      unread: 2,
+      active: true,
+    },
+    {
+      name: 'Design team',
+      text: 'Final files are in the folder',
+      nets: ['slack'],
+      unread: 0,
+      active: false,
+    },
+    { name: 'Mum', text: 'Call me when you are home', nets: ['signal'], unread: 0, active: false },
+  ]
+  return (
+    <div className="ap-preview-wrap">
+      <div className="ap-preview" aria-hidden="true" inert>
+        <div className="ap-list">
+          {rows.map((r) => (
+            <div key={r.name} className={`row-wrap ${compact ? 'compact' : ''}`}>
+              <div className={`row ${r.active ? 'active' : ''} ${r.unread ? 'unread' : ''}`}>
+                <Avatar name={r.name} size={avatar} networks={compact ? undefined : r.nets} />
+                <span className="row-text">
+                  <span className="row-line">
+                    <span className="row-name truncate">{r.name}</span>
+                    {compact && <span className="row-preview truncate">{r.text}</span>}
+                    <span className="row-time">{time}</span>
+                  </span>
+                  {!compact && (
+                    <span className="row-line">
+                      <span className="row-preview truncate">{r.text}</span>
+                      {r.unread > 0 && <span className="count">{r.unread}</span>}
+                    </span>
+                  )}
+                </span>
+              </div>
+            </div>
+          ))}
+        </div>
+        <div className="ap-chat">
+          <div className="separator">
+            <span>Today, {time}</span>
+          </div>
+          <div className="msg them first">
+            <span className="msg-avatar" />
+            <div className="msg-body">
+              <div className="msg-line">
+                <div className="msg-content">
+                  <div className="bubble">
+                    <span className="msg-text">Are we still on for tonight?</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div className="msg them last">
+            <span className="msg-avatar">
+              <Avatar name="Sanne V." size={28} />
+            </span>
+            <div className="msg-body">
+              <div className="msg-line">
+                <div className="msg-content">
+                  <div className="bubble">
+                    <span className="msg-text">
+                      I booked the table for seven. They have a window seat.
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div className="msg me first last">
+            <div className="msg-body">
+              <div className="msg-line">
+                <div className="msg-content">
+                  <div className="bubble">
+                    <span className="msg-text">Perfect, see you there</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/* ---------- Pieces of the page ---------- */
+
+function CardArt({ kind }: { kind: string }) {
+  return (
+    <span className={`ap-art ${kind}`} aria-hidden="true">
+      {(kind === 'bubbles' || kind === 'flat') && (
+        <span className="ap-lines">
+          <i className="ln" />
+          <i className="ln mine" />
+        </span>
+      )}
+    </span>
+  )
+}
+
+function Corner({ radius }: { radius: string }) {
+  return (
+    <span className="ap-art" aria-hidden="true">
+      <span className="corner" style={{ '--cr': radius } as CSSProperties} />
+    </span>
+  )
+}
+
+function FontArt({ family }: { family: string }) {
+  return (
+    <span className="ap-art font" aria-hidden="true" style={{ fontFamily: family }}>
+      Aa
+    </span>
+  )
+}
+
+function InboxWidth() {
+  const width = usePref('inboxWidth')
+  return (
+    <div className="ap-range">
+      <input
+        type="range"
+        aria-label="Inbox width"
+        min={INBOX_WIDTH.min}
+        max={INBOX_WIDTH.max}
+        step={INBOX_WIDTH.step}
+        value={width}
+        onChange={(e) => updatePrefs({ inboxWidth: Number(e.target.value) })}
+      />
+      <output>{width} px</output>
+    </div>
+  )
+}
+
+function ShareLook() {
+  const prefs = useStore((s) => s.prefs)
+  const code = useMemo(() => encodeLook(prefs), [prefs])
+  const [draft, setDraft] = useState('')
+  const [error, setError] = useState('')
+  const [copied, setCopied] = useState(false)
+  const field = useId()
+
+  const copy = async (): Promise<void> => {
+    try {
+      await navigator.clipboard.writeText(code)
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1800)
+    } catch {
+      useStore.getState().showToast('Could not copy. Select the code and copy it yourself.', {
+        tone: 'error',
+      })
+    }
+  }
+
+  const apply = (): void => {
+    const result = decodeLook(draft)
+    if (!result.ok) return setError(result.error)
+    const before = lookOfPrefs(useStore.getState().prefs)
+    updatePrefs(result.patch)
+    window.atrium?.setTheme(useStore.getState().prefs.theme)
+    setDraft('')
+    setError('')
+    useStore.getState().showToast('Look applied.', {
+      undo: () => {
+        updatePrefs(before)
+        window.atrium?.setTheme(useStore.getState().prefs.theme)
+      },
+    })
+  }
+
+  return (
+    <Row
+      id="look-code"
+      title="Share or import a look"
+      hint="Copy your look as one line of text, or paste one from someone else."
+      stacked
+    >
+      <div className="ap-code">
+        <input
+          className="input"
+          readOnly
+          value={code}
+          aria-label="Your look code"
+          onFocus={(e) => e.currentTarget.select()}
+        />
+        <button type="button" className="btn" onClick={() => void copy()}>
+          {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+          {copied ? 'Copied' : 'Copy'}
+        </button>
+      </div>
+      <div className="ap-code">
+        <input
+          className="input"
+          id={field}
+          value={draft}
+          placeholder="Paste a look code"
+          spellCheck={false}
+          aria-label="Look code to import"
+          aria-invalid={!!error}
+          onChange={(e) => {
+            setDraft(e.target.value)
+            setError('')
+          }}
+          onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), apply())}
+        />
+        <button type="button" className="btn" disabled={!draft.trim()} onClick={apply}>
+          Apply
+        </button>
+      </div>
+      {error && <Problem text={error} />}
+    </Row>
+  )
+}
+
+const TEXT_SIZES = [
+  { value: 'small', label: 'Small' },
+  { value: 'normal', label: 'Default' },
+  { value: 'large', label: 'Large' },
+  { value: 'huge', label: 'Extra large' },
+] as const
+
+/** The content of Settings > Appearance. Every change is live; nothing here needs a save button. */
+export function AppearanceSettings() {
+  const [more, setMore] = useState(false)
+  const textSize = usePref('textSize')
+  const compact = usePref('compact')
+  const messageStyle = usePref('messageStyle')
+  const bubbleWidth = usePref('bubbleWidth')
+  const background = usePref('chatBackground')
+  const avatars = usePref('showAvatars')
+  const corners = usePref('corners')
+  const font = usePref('font')
+  const logos = usePref('logoSize')
+  const clock = usePref('clock')
+  const side = usePref('panelSide')
+  const isDefault = useStore(
+    (s) => JSON.stringify(lookOfPrefs(s.prefs)) === JSON.stringify(lookOfPrefs(defaultPrefs)),
+  )
+  const readable = readableFont()
+  const fonts = [
+    {
+      value: 'inter' as const,
+      label: 'Inter',
+      art: <FontArt family="'Inter Variable', Inter, sans-serif" />,
+    },
+    { value: 'system' as const, label: 'System', art: <FontArt family="system-ui, sans-serif" /> },
+    ...(readable
+      ? [
+          {
+            value: 'readable' as const,
+            label: readable,
+            art: <FontArt family={`"${readable}", sans-serif`} />,
+          },
+        ]
+      : []),
+  ]
+  const set =
+    <K extends keyof Prefs>(key: K) =>
+    (value: Prefs[K]) =>
+      updatePrefs({ [key]: value } as Partial<Prefs>)
+
+  return (
+    <div className="ap">
+      <Preview />
+
+      <Group title="Colour">
+        <Row id="theme" title="Theme" hint="System follows your computer, day and night." stacked>
+          <ThemePicker />
+        </Row>
+        <Row
+          id="accent"
+          title="Accent colour"
+          hint="Used for your messages, buttons and links. It is adjusted a little so text stays easy to read."
+          stacked
+        >
+          <AccentPicker />
+        </Row>
+      </Group>
+
+      <Group title="Size and spacing">
+        <Row id="text-size" title="Text size">
+          <Segmented
+            label="Text size"
+            value={textSize}
+            options={[...TEXT_SIZES]}
+            onChange={set('textSize')}
+          />
+        </Row>
+        <Row id="density" title="Density" hint="Compact fits more chats and messages on screen.">
+          <Segmented
+            label="Density"
+            value={compact ? 'compact' : 'comfortable'}
+            options={[
+              { value: 'comfortable', label: 'Comfortable' },
+              { value: 'compact', label: 'Compact' },
+            ]}
+            onChange={(v) => updatePrefs({ compact: v === 'compact' })}
+          />
+        </Row>
+      </Group>
+
+      <button
+        type="button"
+        className="ap-more"
+        aria-expanded={more}
+        onClick={() => setMore((m) => !m)}
+      >
+        <ChevronRight size={16} aria-hidden="true" /> More options
+      </button>
+
+      {more && (
+        <div className="ap-body">
+          <Group title="Messages">
+            <Row id="message-style" title="Message style" stacked>
+              <Radios
+                label="Message style"
+                className="ap-cards"
+                itemClass="ap-tile"
+                value={messageStyle}
+                onChange={set('messageStyle')}
+                options={[
+                  { value: 'bubbles', label: 'Bubbles', art: <CardArt kind="bubbles" /> },
+                  { value: 'flat', label: 'Plain lines', art: <CardArt kind="flat" /> },
+                ]}
+              />
+            </Row>
+            <Row id="bubble-width" title="Message width" hint="How wide a message may get.">
+              <Segmented
+                label="Message width"
+                value={bubbleWidth}
+                options={[
+                  { value: 'narrow', label: 'Narrow' },
+                  { value: 'normal', label: 'Normal' },
+                  { value: 'wide', label: 'Wide' },
+                ]}
+                onChange={set('bubbleWidth')}
+              />
+            </Row>
+            <Row id="chat-bg" title="Chat background" stacked>
+              <Radios
+                label="Chat background"
+                className="ap-cards"
+                itemClass="ap-tile"
+                value={background}
+                onChange={set('chatBackground')}
+                options={[
+                  { value: 'none', label: 'Plain', art: <CardArt kind="none" /> },
+                  { value: 'dots', label: 'Dots', art: <CardArt kind="dots" /> },
+                  { value: 'lines', label: 'Lines', art: <CardArt kind="lines" /> },
+                ]}
+              />
+            </Row>
+            <Switch
+              id="avatars"
+              title="Show pictures in chats"
+              hint="Next to messages from other people. The inbox always shows them."
+              checked={avatars}
+              onChange={set('showAvatars')}
+            />
+          </Group>
+
+          <Group title="Shape and type">
+            <Row id="corners" title="Corners" stacked>
+              <Radios
+                label="Corners"
+                className="ap-cards"
+                itemClass="ap-tile"
+                value={corners}
+                onChange={set('corners')}
+                options={[
+                  { value: 'soft', label: 'Soft', art: <Corner radius="14px" /> },
+                  { value: 'square', label: 'Square', art: <Corner radius="1px" /> },
+                ]}
+              />
+            </Row>
+            <Row id="font" title="Font" stacked>
+              <Radios
+                label="Font"
+                className="ap-cards"
+                itemClass="ap-tile"
+                value={font === 'readable' && !readable ? 'inter' : font}
+                onChange={set('font')}
+                options={fonts}
+              />
+            </Row>
+            <Row id="logos" title="Network logos" hint="The small logos next to names.">
+              <Segmented
+                label="Network logos"
+                value={logos}
+                options={[
+                  { value: 'small', label: 'Small' },
+                  { value: 'normal', label: 'Normal' },
+                  { value: 'large', label: 'Large' },
+                ]}
+                onChange={set('logoSize')}
+              />
+            </Row>
+            <Row id="clock" title="Clock" hint="System uses the format of your computer.">
+              <Segmented
+                label="Clock"
+                value={clock}
+                options={[
+                  { value: 'system', label: 'System' },
+                  { value: '12', label: '12-hour' },
+                  { value: '24', label: '24-hour' },
+                ]}
+                onChange={set('clock')}
+              />
+            </Row>
+          </Group>
+
+          <Group title="Layout">
+            <Row id="inbox-width" title="Inbox width" stacked>
+              <InboxWidth />
+            </Row>
+            <Row
+              id="panel-side"
+              title="Details panel"
+              hint="Which side the contact details open on."
+            >
+              <Segmented
+                label="Details panel side"
+                value={side}
+                options={[
+                  { value: 'right', label: 'Right' },
+                  { value: 'left', label: 'Left' },
+                ]}
+                onChange={set('panelSide')}
+              />
+            </Row>
+          </Group>
+        </div>
+      )}
+
+      <Group title="Share">
+        <ShareLook />
+      </Group>
+
+      <div className="ap-foot">
+        <button type="button" className="btn" disabled={isDefault} onClick={resetLook}>
+          <RotateCcw size={14} aria-hidden="true" /> Reset to default
+        </button>
+      </div>
+    </div>
+  )
+}

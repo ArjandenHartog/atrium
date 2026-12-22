@@ -1,0 +1,58 @@
+import { create } from 'zustand'
+import { loadDrafts, loadPrefs } from '@/lib/prefs'
+import { createConnectionActions } from './connection'
+import { createConversationActions } from './conversations'
+import { createLoginActions } from './login'
+import { createPeopleActions } from './people'
+import { createSendingActions } from './sending'
+import { createUiActions } from './ui'
+import { emptyData } from './reducers'
+import type { AppState } from './types'
+
+export const useStore = create<AppState>()((set, get) => {
+  const prefs = loadPrefs()
+  return {
+    ...emptyData,
+    coreStatus: 'connecting',
+    coreMessage: '',
+    coreAttempt: 0,
+    streamOpen: false,
+    loaded: false,
+    loadError: null,
+    epoch: 0,
+    health: null,
+    view: 'inbox',
+    settingsSection: 'accounts',
+    tab: 'all',
+    networkFilter: null,
+    labelFilter: null,
+    activeKey: null,
+    openedUnread: 0,
+    highlightId: null,
+    cursorKey: null,
+    panelOpen: prefs.panelOpen,
+    paletteOpen: false,
+    dialog: null,
+    side: null,
+    back: [],
+    ahead: [],
+    soloKey: new URLSearchParams(location.search).get('chat'),
+    drafts: loadDrafts(),
+    held: {},
+    lightbox: null,
+    toast: null,
+    replyTo: null,
+    editing: null,
+    timelines: {},
+    login: { step: null, network: null, busy: false, error: null },
+    prefs,
+    ...createConnectionActions(set, get),
+    ...createUiActions(set, get),
+    ...createConversationActions(set, get),
+    ...createSendingActions(set, get),
+    ...createPeopleActions(set, get),
+    ...createLoginActions(set, get),
+  }
+})
+
+export type { AppState } from './types'

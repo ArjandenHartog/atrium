@@ -1,0 +1,260 @@
+import { ArrowLeft, Check } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { Network } from '@/api/types'
+import { Logo } from '@/components/Logo'
+import { NetworkBadge } from '@/components/NetworkBadge'
+import { networkInfo } from '@/lib/networks'
+import { useStore } from '@/store'
+import { SyncWelcome } from './sync'
+import {
+  CookieLogin,
+  Display,
+  Done,
+  Fields,
+  Problem,
+  friendlyError,
+  tidy,
+} from './settings-parts/connect/Steps'
+
+const STAGES = ['Choose a network', 'Sign in', 'Done']
+
+export function AddAccount() {
+  const login = useStore((s) => s.login)
+  const networks = useStore((s) => s.networks)
+  const accounts = useStore((s) => s.accounts)
+  const first = Object.keys(accounts).length === 0
+  const [choosing, setChoosing] = useState<Network | null>(null)
+  const flow = useRef<{ network: string; flowId: string } | null>(null)
+  const { startLogin, cancelLogin } = useStore.getState()
+
+  // Leaving the page half way must not leave a login running in the core.
+  useEffect(() => () => void useStore.getState().cancelLogin(), [])
+
+  const begin = (network: string, flowId: string): void => {
+    flow.current = { network, flowId }
+    void startLogin(network, flowId)
+  }
+  const restart = (): void => {
+    const f = flow.current
+    if (!f) return
+    void cancelLogin().then(() => startLogin(f.network, f.flowId))
+  }
+  const pick = (network: Network): void => {
+    const only = network.login_flows.length === 1 ? network.login_flows[0] : undefined
+    if (only) begin(network.id, only.id)
+    else setChoosing(network)
+  }
+  const back = (): void => {
+    flow.current = null
+    void cancelLogin()
+  }
+
+  if (login.network) {
+    const info = networkInfo(networks, login.network)
+    const done = login.step?.type === 'complete'
+    return (
+      <Page stage={done ? 2 : 1} onBack={done ? undefined : back}>
+        <NetworkBadge id={info.id} size={48} />
+        <h1>{done ? `${info.name} is connected` : `Connect ${info.name}`}</h1>
+        <Step name={info.name} network={info.id} onBack={back} onRestart={restart} />
+      </Page>
+    )
+  }
+
+  if (choosing) {
+    return (
+      <Page stage={0} onBack={() => setChoosing(null)}>
+        <NetworkBadge id={choosing.id} size={48} />
+        <h1>Connect {choosing.name}</h1>
+        <p>How would you like to sign in?</p>
+        <div className="flows">
+          {choosing.login_flows.map((f, i) => (
+            <button key={f.id} onClick={() => begin(choosing.id, f.id)}>
+              <b>
+                {f.name}
+                {i === 0 && <em>Recommended</em>}
+              </b>
+              <span>{tidy(f.description)}</span>
+            </button>
+          ))}
+        </div>
+      </Page>
+    )
+  }
+
+  return (
+    <Overview
+      first={first}
+      onPick={pick}
+      counts={Object.values(accounts).reduce<Record<string, number>>((n, a) => {
+        n[a.network] = (n[a.network] ?? 0) + 1
+        return n
+      }, {})}
+    />
+  )
+}
+
+function Overview({
+  first,
+  counts,
+  onPick,
+}: {
+  first: boolean
+  counts: Record<string, number>
+  onPick: (n: Network) => void
+}) {
+  const networks = useStore((s) => s.networks)
+  const list = useMemo(() => Object.values(networks), [networks])
+  const available = list.filter((n) => n.status === 'available')
+  const planned = list.filter((n) => n.status === 'planned')
+  return (
+    <Page stage={0} onBack={first ? undefined : () => useStore.getState().setView('inbox')}>
+      {first && <Logo size={52} />}
+      <h1>{first ? 'Welcome to Atrium' : 'Add an account'}</h1>
+      <p>
+        {first
+          ? 'All your chats in one calm inbox. Atrium connects from this computer, so your messages and sign-ins stay here.'
+          : 'Pick a network. You sign in from this computer. Your messages and sign-ins stay here. You can add more than one account per network.'}
+      </p>
+      {first && <SyncWelcome />}
+      {available.length === 0 && (
+        <span className="spinner" role="status" aria-label="Loading networks" />
+      )}
+      <div className="networks">
+        {available.map((n) => (
+          <button key={n.id} onClick={() => onPick(n)}>
+            <NetworkBadge id={n.id} size={40} />
+            <span>{n.name}</span>
+            <small>{counts[n.id] ? `${counts[n.id]} connected` : ' '}</small>
+          </button>
+        ))}
+      </div>
+      {planned.length > 0 && (
+        <div className="planned">
+          <h2 className="section-label">Coming later</h2>
+          <ul>
+            {planned.map((n) => (
+              <li key={n.id} aria-disabled="true">
+                <NetworkBadge id={n.id} size={22} /> {n.name}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </Page>
+  )
+}
+
+function Page({
+  stage,
+  onBack,
+  children,
+}: {
+  stage: number
+  onBack?: () => void
+  children: React.ReactNode
+}) {
+  return (
+    <main className="page scroll">
+      {onBack && (
+        <button className="btn page-back" onClick={onBack}>
+          <ArrowLeft size={15} /> Back
+        </button>
+      )}
+      <div className="connect">
+        <ol className="stages" aria-label="Progress">
+          {STAGES.map((label, i) => (
+            <li key={label} aria-current={i === stage ? 'step' : undefined} data-done={i < stage}>
+              <span>{i < stage ? <Check size={11} /> : i + 1}</span>
+              {label}
+            </li>
+          ))}
+        </ol>
+        {children}
+      </div>
+    </main>
+  )
+}
+
+function Step({
+  name,
+  network,
+  onBack,
+  onRestart,
+}: {
+  name: string
+  network: string
+  onBack: () => void
+  onRestart: () => void
+}) {
+  const { step, busy, error } = useStore((s) => s.login)
+  const { followLogin } = useStore.getState()
+  const loginId = step?.login_id
+  const stepError = step?.error
+  const waiting = step?.type === 'display_and_wait' && !stepError
+
+  useEffect(() => {
+    if (!waiting) return
+    const controller = new AbortController()
+    void followLogin(controller.signal)
+    return () => controller.abort()
+  }, [waiting, loginId, step?.step_id, followLogin])
+
+  if (!step) {
+    return busy || !error ? (
+      <span className="waiting">
+        <span className="spinner" role="status" aria-label="Starting" /> Starting…
+      </span>
+    ) : (
+      <>
+        <Problem text={friendlyError(error, name)} />
+        <div className="connect-actions">
+          <button className="btn primary" onClick={onRestart}>
+            Try again
+          </button>
+          <button className="btn" onClick={onBack}>
+            Go back
+          </button>
+        </div>
+      </>
+    )
+  }
+
+  const problem = error ?? stepError
+  const failed = !!problem
+  const text = problem ? friendlyError(problem, name) : null
+  const dead = step.type === 'display_and_wait' && !!stepError
+
+  return (
+    <>
+      {step.type !== 'complete' && step.instructions && <p>{tidy(step.instructions)}</p>}
+      {text && (
+        <Problem text={text}>
+          {dead && (
+            <button className="btn" onClick={onRestart}>
+              Try again
+            </button>
+          )}
+        </Problem>
+      )}
+      {step.type === 'display_and_wait' && !dead && (
+        <Display step={step} network={network} name={name} onRestart={onRestart} />
+      )}
+      {step.type === 'user_input' && (
+        <Fields key={step.step_id} step={step} busy={busy} failed={failed} />
+      )}
+      {step.type === 'cookies' && (
+        <CookieLogin step={step} name={name} busy={busy} failed={failed} />
+      )}
+      {step.type === 'webauthn' && (
+        <Problem text="This sign-in needs a passkey, which Atrium does not support yet. Go back and choose another way to sign in." />
+      )}
+      {step.type === 'complete' && <Done accountId={step.complete?.account_id} name={name} />}
+      {step.type !== 'complete' && (
+        <button className="link-btn fine" onClick={onBack}>
+          Cancel and go back
+        </button>
+      )}
+    </>
+  )
+}

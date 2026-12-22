@@ -1,0 +1,33 @@
+import '@fontsource-variable/inter'
+import '@/features/customize/early'
+import './styles/tokens.css'
+import './styles/base.css'
+import './styles/shell.css'
+import './styles/thread.css'
+import './styles/composer.css'
+import './styles/panels.css'
+import './styles/dialogs.css'
+import './styles/viewer.css'
+import './styles/pages.css'
+import './styles/customize.css'
+import './styles/sync.css'
+import { StrictMode } from 'react'
+import { createRoot } from 'react-dom/client'
+import { startAppearance } from '@/features/customize/live'
+import { applyTheme } from '@/lib/theme'
+import { useStore } from '@/store'
+import { App } from './App'
+
+applyTheme(useStore.getState().prefs.theme)
+startAppearance()
+if (window.atrium) document.documentElement.dataset.chrome = 'desktop'
+
+const root = document.getElementById('root')
+if (!root) throw new Error('Missing #root')
+createRoot(root).render(
+  <StrictMode>
+    <App />
+  </StrictMode>,
+)
+
+void useStore.getState().connect()

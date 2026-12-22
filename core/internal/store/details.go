@@ -1,0 +1,309 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"slices"
+
+	"github.com/IAMichan/atrium/core/internal/model"
+)
+
+// loadDetails fills in what lives in other tables: reactions and poll votes.
+func (s *Store) loadDetails(ctx context.Context, db *sql.DB, msgs []*model.Message) error {
+	if err := s.loadReactions(ctx, db, msgs); err != nil {
+		return err
+	}
+	for _, m := range msgs {
+		if m.Poll != nil {
+			if err := s.loadVotes(ctx, db, m); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Store) loadVotes(ctx context.Context, db *sql.DB, m *model.Message) error {
+	byID := make(map[string]*model.PollOption, len(m.Poll.Options))
+	for i := range m.Poll.Options {
+		o := &m.Poll.Options[i]
+		o.Voters = []string{}
+		byID[o.ID] = o
+	}
+	rows, err := db.QueryContext(ctx, `
+		SELECT COALESCE(NULLIF(i.name, ''), v.sender_name), v.is_me, v.answers FROM poll_votes v
+		LEFT JOIN identities i ON i.network = ? AND i.remote_id = v.sender_id
+		WHERE v.message_id = ? ORDER BY v.ts`, m.Network, m.ID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	counted := 0
+	for rows.Next() {
+		var name, raw string
+		var me int
+		if err = rows.Scan(&name, &me, &raw); err != nil {
+			return err
+		}
+		var answers []string
+		_ = json.Unmarshal([]byte(raw), &answers)
+		if me == 1 {
+			name = "You"
+		}
+		voted := false
+		for _, a := range answers {
+			if o := byID[a]; o != nil {
+				voted = true
+				o.Me = o.Me || me == 1
+				o.Voters = append(o.Voters, name)
+			}
+		}
+		if voted {
+			counted++
+		}
+	}
+	// Some networks only give totals, which then are higher than the votes
+	// Atrium saw itself.
+	for _, o := range byID {
+		o.Votes = max(o.Votes, len(o.Voters))
+	}
+	m.Poll.TotalVoters = max(m.Poll.TotalVoters, counted)
+	return rows.Err()
+}
+
+// SetPollVote stores someone's current answer; an older vote never replaces
+// a newer one.
+func (s *Store) SetPollVote(ctx context.Context, messageID, senderID, senderName string, isMe bool, answers []string, ts int64) (*model.Message, error) {
+	if ts == 0 {
+		ts = now()
+	}
+	if isMe {
+		senderID = "" // the same person, whichever device the vote came from
+	}
+	if answers == nil {
+		answers = []string{}
+	}
+	raw, _ := json.Marshal(answers)
+	res, err := s.w.ExecContext(ctx, `
+		INSERT INTO poll_votes (message_id, sender_id, sender_name, is_me, answers, ts)
+		SELECT id, ?, ?, ?, ?, ? FROM messages WHERE id = ?
+		ON CONFLICT (message_id, sender_id) DO UPDATE SET answers = excluded.answers, ts = excluded.ts
+		WHERE excluded.ts >= poll_votes.ts`,
+		senderID, senderName, b2i(isMe), string(raw), ts, messageID)
+	if err != nil {
+		return nil, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return s.getMessage(ctx, s.w, messageID)
+	}
+	return s.emitMessage(ctx, messageID)
+}
+
+// OwnVote returns what the user answered, to restore it when a vote fails.
+func (s *Store) OwnVote(ctx context.Context, messageID string) []string {
+	var raw string
+	answers := []string{}
+	if s.w.QueryRowContext(ctx, `SELECT answers FROM poll_votes WHERE message_id = ? AND is_me = 1`, messageID).Scan(&raw) == nil {
+		_ = json.Unmarshal([]byte(raw), &answers)
+	}
+	return answers
+}
+
+// UpdatePoll changes the stored poll: totals from the network, or closing it.
+func (s *Store) UpdatePoll(ctx context.Context, messageID string, fn func(p *model.Poll)) (*model.Message, error) {
+	var raw string
+	err := s.w.QueryRowContext(ctx, `SELECT extra FROM messages WHERE id = ?`, messageID).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	var x messageExtra
+	if raw == "" || json.Unmarshal([]byte(raw), &x) != nil || x.Poll == nil {
+		return nil, ErrNotFound
+	}
+	fn(x.Poll)
+	out, _ := json.Marshal(x)
+	if _, err = s.w.ExecContext(ctx, `UPDATE messages SET extra = ? WHERE id = ?`, string(out), messageID); err != nil {
+		return nil, err
+	}
+	return s.emitMessage(ctx, messageID)
+}
+
+// Edits returns earlier versions of a message, oldest first.
+func (s *Store) Edits(ctx context.Context, messageID string) ([]model.Edit, error) {
+	rows, err := s.r.QueryContext(ctx, `SELECT text, replaced_at FROM message_edits WHERE message_id = ? ORDER BY replaced_at, rowid`, messageID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []model.Edit{}
+	for rows.Next() {
+		var e model.Edit
+		if err = rows.Scan(&e.Text, &e.ReplacedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// SetBookmark saves a message for later, or lets it go.
+func (s *Store) SetBookmark(ctx context.Context, messageID string, on bool) (*model.Message, error) {
+	var at int64
+	if on {
+		at = now()
+	}
+	res, err := s.w.ExecContext(ctx, `UPDATE messages SET bookmarked_at = ? WHERE id = ? AND deleted = 0`, at, messageID)
+	if err != nil {
+		return nil, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, ErrNotFound
+	}
+	return s.emitMessage(ctx, messageID)
+}
+
+// Bookmarks lists saved messages, newest bookmark first.
+func (s *Store) Bookmarks(ctx context.Context) ([]*model.Message, error) {
+	return s.queryMessages(ctx, msgSelect+` WHERE m.bookmarked_at > 0 ORDER BY m.bookmarked_at DESC LIMIT 500`)
+}
+
+// Thread returns a thread: its first message and all answers.
+func (s *Store) Thread(ctx context.Context, rootID string) ([]*model.Message, error) {
+	return s.queryMessages(ctx, msgSelect+` WHERE m.id = ? OR m.thread_root = ? ORDER BY m.ts, m.rowid LIMIT 2000`, rootID, rootID)
+}
+
+// MessagesFrom pages through a chat from its first message on.
+func (s *Store) MessagesFrom(ctx context.Context, chatID string, offset, limit int) ([]*model.Message, error) {
+	return s.queryMessages(ctx, msgSelect+` WHERE m.chat_id = ? ORDER BY m.ts, m.rowid LIMIT ? OFFSET ?`, chatID, limit, offset)
+}
+
+// RoomsWithoutCaps lists an account's chats that were stored while it was
+// not connected, so what is possible in them is not known yet.
+func (s *Store) RoomsWithoutCaps(ctx context.Context, accountID string) ([]string, error) {
+	rows, err := s.r.QueryContext(ctx, `SELECT room_id FROM chats WHERE account_id = ? AND caps = '' AND hidden = 0 ORDER BY last_activity_at DESC`, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+// --- receipts ----------------------------------------------------------------
+
+const receiptSelect = `
+SELECT r.chat_id, r.person_id, COALESCE(i.name, ''), COALESCE(i.avatar, ''), r.ts FROM receipts r
+JOIN chats c ON c.id = r.chat_id
+LEFT JOIN identities i ON i.network = c.network AND i.remote_id = r.person_id`
+
+func scanReceipt(sc interface{ Scan(...any) error }) (model.Receipt, error) {
+	var r model.Receipt
+	var avatar string
+	err := sc.Scan(&r.ChatID, &r.PersonID, &r.Name, &avatar, &r.ReadUpTo)
+	r.AvatarURL = model.MediaURL(avatar)
+	return r, err
+}
+
+// SetReceipt records that someone has read up to ts.
+func (s *Store) SetReceipt(ctx context.Context, chatID, personID string, ts int64) error {
+	res, err := s.w.ExecContext(ctx, `
+		INSERT INTO receipts (chat_id, person_id, ts) SELECT id, ?, ? FROM chats WHERE id = ?
+		ON CONFLICT (chat_id, person_id) DO UPDATE SET ts = excluded.ts WHERE excluded.ts > receipts.ts`, personID, ts, chatID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil
+	}
+	r, err := scanReceipt(s.w.QueryRowContext(ctx, receiptSelect+` WHERE r.chat_id = ? AND r.person_id = ?`, chatID, personID))
+	if err == nil {
+		s.emit("receipt", r)
+	}
+	return err
+}
+
+// Receipts lists how far everyone has read a chat.
+func (s *Store) Receipts(ctx context.Context, chatID string) ([]model.Receipt, error) {
+	rows, err := s.r.QueryContext(ctx, receiptSelect+` WHERE r.chat_id = ? ORDER BY r.ts DESC`, chatID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []model.Receipt{}
+	for rows.Next() {
+		r, err := scanReceipt(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// --- unused media ------------------------------------------------------------
+
+// UnusedMedia lists stored files that no message, person, chat or account
+// shows any more, such as the photos of deleted messages.
+func (s *Store) UnusedMedia(ctx context.Context) ([]MediaMeta, error) {
+	used := map[string]bool{}
+	for _, q := range []string{
+		`SELECT avatar FROM accounts`, `SELECT avatar FROM contacts`, `SELECT avatar FROM identities`, `SELECT avatar FROM chats`,
+		`SELECT json_extract(a.value, '$.id') FROM messages, json_each(messages.attachments) a WHERE messages.attachments <> '[]'`,
+		`SELECT replace(json_extract(p.value, '$.image_url'), '/v1/media/', '') FROM messages, json_each(messages.extra, '$.previews') p
+			WHERE messages.extra LIKE '%image_url%'`,
+	} {
+		rows, err := s.r.QueryContext(ctx, q)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id sql.NullString
+			if err = rows.Scan(&id); err != nil {
+				_ = rows.Close()
+				return nil, err
+			}
+			used[id.String] = true
+		}
+		if err = errors.Join(rows.Err(), rows.Close()); err != nil {
+			return nil, err
+		}
+	}
+	rows, err := s.r.QueryContext(ctx, `SELECT id, mime, name, size FROM media`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []MediaMeta
+	for rows.Next() {
+		var m MediaMeta
+		if err = rows.Scan(&m.ID, &m.Mime, &m.Name, &m.Size); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return slices.DeleteFunc(out, func(m MediaMeta) bool { return used[m.ID] }), rows.Err()
+}
+
+// DeleteMediaMeta forgets a stored file.
+func (s *Store) DeleteMediaMeta(ctx context.Context, id string) error {
+	_, err := s.w.ExecContext(ctx, `DELETE FROM media WHERE id = ?`, id)
+	return err
+}
+
+// MediaSize is the total size of all stored files.
+func (s *Store) MediaSize(ctx context.Context) (n int64, err error) {
+	err = s.r.QueryRowContext(ctx, `SELECT COALESCE(SUM(size), 0) FROM media`).Scan(&n)
+	return n, err
+}

@@ -1,0 +1,42 @@
+import { useEffect, useRef, type ReactNode } from 'react'
+
+export interface Suggestion {
+  key: string
+  label: ReactNode
+  hint?: string
+}
+
+interface Props {
+  items: Suggestion[]
+  index: number
+  title: string
+  onPick: (index: number) => void
+  onHover: (index: number) => void
+}
+
+/** The small list above the composer for @names, :emoji and /snippets. The field keeps focus. */
+export function SuggestList({ items, index, title, onPick, onHover }: Props) {
+  const active = useRef<HTMLLIElement>(null)
+  useEffect(() => active.current?.scrollIntoView({ block: 'nearest' }), [index])
+  return (
+    <ul className="suggest scroll" role="listbox" aria-label={title} id="composer-suggest">
+      {items.map((item, i) => (
+        <li
+          key={item.key}
+          ref={i === index ? active : undefined}
+          role="option"
+          aria-selected={i === index}
+          className="suggest-item"
+          onMouseDown={(e) => {
+            e.preventDefault()
+            onPick(i)
+          }}
+          onMouseMove={() => i !== index && onHover(i)}
+        >
+          <span className="suggest-label truncate">{item.label}</span>
+          {item.hint && <span className="suggest-hint truncate">{item.hint}</span>}
+        </li>
+      ))}
+    </ul>
+  )
+}

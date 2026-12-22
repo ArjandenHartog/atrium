@@ -1,0 +1,74 @@
+import { useStore } from '@/store'
+import {
+  AddMemberDialog,
+  BroadcastDialog,
+  ForwardDialog,
+  MergeDialog,
+  NewChatDialog,
+  RenameDialog,
+} from './dialogs/ChatDialogs'
+import { ConfirmDialog, LocationDialog, PollDialog, SummaryDialog } from './dialogs/ContentDialogs'
+import { LabelDialog, LabelsDialog } from './dialogs/LabelDialogs'
+import { BookmarksDialog, EditsDialog, RemindersDialog } from './dialogs/ListDialogs'
+import { RemindDialog, RescheduleDialog, ScheduleDialog, SnoozeDialog } from './dialogs/TimeDialogs'
+
+/** The one dialog that is open, if any. Other areas open these with `openDialog({ type })`. */
+export function Dialogs() {
+  const dialog = useStore((s) => s.dialog)
+  if (!dialog) return null
+  switch (dialog.type) {
+    case 'snooze':
+      return <SnoozeDialog chatKey={dialog.key} />
+    case 'remind':
+      return <RemindDialog message={dialog.message} />
+    case 'reminders':
+      return <RemindersDialog />
+    case 'bookmarks':
+      return <BookmarksDialog />
+    case 'merge':
+      return <MergeDialog />
+    case 'new-chat':
+      return <NewChatDialog />
+    case 'add-member':
+      return <AddMemberDialog chatId={dialog.chatId} />
+    case 'rename':
+      return <RenameDialog chatKey={dialog.key} />
+    case 'broadcast':
+      return <BroadcastDialog />
+    case 'forward':
+      return <ForwardDialog message={dialog.message} />
+    case 'poll':
+      return <PollDialog chatId={dialog.chatId} out={dialog.out} />
+    case 'location':
+      return <LocationDialog chatId={dialog.chatId} />
+    case 'schedule':
+      return (
+        <ScheduleDialog
+          chatId={dialog.chatId}
+          text={dialog.text}
+          mentions={dialog.mentions}
+          onDone={dialog.onDone}
+        />
+      )
+    case 'reschedule':
+      return <RescheduleDialog id={dialog.id} />
+    case 'edits':
+      return <EditsDialog message={dialog.message} />
+    case 'labels':
+      return <LabelsDialog chatKey={dialog.key} />
+    case 'label':
+      return <LabelDialog label={dialog.label} />
+    case 'summary':
+      return <SummaryDialog chatKey={dialog.key} />
+    case 'confirm':
+      return (
+        <ConfirmDialog
+          title={dialog.title}
+          text={dialog.text}
+          action={dialog.action}
+          danger={dialog.danger}
+          run={dialog.run}
+        />
+      )
+  }
+}

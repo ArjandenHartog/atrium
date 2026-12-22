@@ -1,0 +1,101 @@
+package bridges
+
+import (
+	"fmt"
+
+	bluesky "go.mau.fi/mautrix-bluesky/pkg/connector"
+	gmessages "go.mau.fi/mautrix-gmessages/pkg/connector"
+	linkedin "go.mau.fi/mautrix-linkedin/pkg/connector"
+	messenger "go.mau.fi/mautrix-meta/pkg/connector"
+	instagram "go.mau.fi/mautrix-meta/pkg/igconnector"
+	slack "go.mau.fi/mautrix-slack/pkg/connector"
+	twitter "go.mau.fi/mautrix-twitter/pkg/connector"
+	whatsapp "go.mau.fi/mautrix-whatsapp/pkg/connector"
+	"gopkg.in/yaml.v3"
+	"maunium.net/go/mautrix/bridgev2"
+)
+
+// Every connector starts from its own example config. The overrides below
+// drop name suffixes such as "(WA)", because Atrium shows the network itself,
+// and turn on the features the app has a view for.
+//
+// archive_tag m.lowpriority is what localMX understands as "archived".
+func init() {
+	Register(Connector{
+		Network: "whatsapp",
+		Flows:   []string{"qr", "phone"},
+		New: configured(func() bridgev2.NetworkConnector { return &whatsapp.WhatsAppConnector{} }, `
+os_name: Atrium
+browser_name: desktop
+displayname_template: '{{or .FullName .BusinessName .PushName .Phone .RedactedPhone "Unknown"}}'
+archive_tag: m.lowpriority
+extev_polls: true
+animated_sticker: {target: disable}
+`),
+	})
+	Register(Connector{
+		Network: "instagram",
+		Flows:   []string{instagram.FlowIDCookies, instagram.FlowIDWebNative, instagram.FlowIDAndroidNative},
+		New:     configured(func() bridgev2.NetworkConnector { return &instagram.IGConnector{} }, ""),
+	})
+	Register(Connector{
+		Network: "messenger",
+		Flows:   []string{messenger.FlowIDFacebookCookies, messenger.FlowIDMessengerCookies},
+		New:     configured(func() bridgev2.NetworkConnector { return &messenger.MetaConnector{} }, "marketplace_space: false\n"),
+	})
+	Register(Connector{
+		Network: "slack",
+		Flows:   []string{slack.LoginFlowIDEmail, slack.LoginFlowIDAuthToken},
+		New:     configured(func() bridgev2.NetworkConnector { return &slack.SlackConnector{} }, ""),
+	})
+	Register(Connector{
+		Network: "linkedin",
+		Flows:   []string{linkedin.FlowIDCookies, linkedin.FlowIDPassword},
+		New: configured(func() bridgev2.NetworkConnector { return &linkedin.LinkedInConnector{} }, `
+displayname_template: "{{ with .Organization }}{{ . }}{{ else }}{{ .FirstName }} {{ .LastName }}{{ end }}"
+archive_tag: m.lowpriority
+`),
+	})
+	Register(Connector{
+		Network: "twitter",
+		Flows:   []string{twitter.LoginFlowIDCookies, twitter.LoginFlowIDPassword},
+		New: configured(func() bridgev2.NetworkConnector { return &twitter.TwitterConnector{} }, `
+displayname_template: "{{ .DisplayName }}"
+archive_tag: m.lowpriority
+x: true
+`),
+	})
+	Register(Connector{
+		Network: "gmessages",
+		New: configured(func() bridgev2.NetworkConnector { return &gmessages.GMConnector{} }, `
+device_meta: {os: Atrium, browser: OTHER, type: TABLET}
+`),
+	})
+	Register(Connector{
+		Network: "bluesky",
+		New: configured(func() bridgev2.NetworkConnector { return &bluesky.BlueskyConnector{} }, `
+displayname_template: "{{or .DisplayName .Handle}}"
+`),
+	})
+}
+
+// configured returns a constructor that loads the connector's example config
+// and then the overrides (YAML) on top of it.
+func configured(create func() bridgev2.NetworkConnector, overrides string) func() (bridgev2.NetworkConnector, error) {
+	return func() (bridgev2.NetworkConnector, error) {
+		nc := create()
+		example, data, _ := nc.GetConfig()
+		if data == nil {
+			return nc, nil
+		}
+		for _, src := range []string{example, overrides} {
+			if src == "" {
+				continue
+			}
+			if err := yaml.Unmarshal([]byte(src), data); err != nil {
+				return nil, fmt.Errorf("connector config: %w", err)
+			}
+		}
+		return nc, nil
+	}
+}

@@ -1,0 +1,300 @@
+import { Download, File as FileIcon, ImageOff, MapPin, Play } from 'lucide-react'
+import { displayName } from '@/lib/files'
+import { useState, type CSSProperties } from 'react'
+import type { Attachment, GeoLocation, LinkPreview, Message } from '@/api/types'
+import { getClient } from '@/api/session'
+import { mapUrl } from '@/lib/location'
+import { formatFileSize } from '@/lib/time'
+import { useStore } from '@/store'
+import { formatDuration } from './format'
+import { saveAttachments, srcOf } from './save'
+import { VoicePlayer } from './VoicePlayer'
+
+const MAX_W = 360
+const MAX_H = 320
+
+/** Reserves the final size up front, so loading media never moves the timeline. */
+function singleSize(a: Attachment): CSSProperties {
+  if (!a.width || !a.height) return { width: 280, aspectRatio: '4 / 3' }
+  const scale = Math.min(1, MAX_W / a.width, MAX_H / a.height)
+  return {
+    width: Math.max(96, Math.round(a.width * scale)),
+    aspectRatio: `${a.width} / ${a.height}`,
+  }
+}
+
+/** Opens the viewer on one photo or video, with every other one in the chat to browse. */
+export function openInViewer(message: Message, attachment: Attachment): void {
+  const { messages, setLightbox } = useStore.getState()
+  const items = (messages[message.chat_id] ?? [message]).flatMap((m) =>
+    m.deleted
+      ? []
+      : m.attachments
+          .filter((a) => a.kind === 'image' || a.kind === 'video')
+          .map((a) => ({ attachment: a, message: m })),
+  )
+  const index = items.findIndex((i) => i.attachment.id === attachment.id)
+  setLightbox(index < 0 ? { items: [{ attachment, message }], index: 0 } : { items, index })
+}
+
+export const isVisual = (a: Attachment): boolean => a.kind === 'image' || a.kind === 'video'
+
+function Tile({
+  attachment: a,
+  message,
+  style,
+  extra,
+  width,
+}: {
+  attachment: Attachment
+  message: Message
+  style?: CSSProperties
+  extra?: number
+  /** The width it is shown at; the viewer still opens the full size. */
+  width: number
+}) {
+  const [broken, setBroken] = useState(false)
+  // A GIF stays whole so it keeps moving; a video is not a picture.
+  const src = srcOf(a, a.kind === 'image' && a.mime !== 'image/gif' ? width : undefined)
+  const video = a.kind === 'video'
+  const label = displayName(a.name) || (video ? 'video' : 'photo')
+  return (
+    <button
+      type="button"
+      className="media"
+      style={style}
+      aria-label={`Open ${label}`}
+      onClick={() => openInViewer(message, a)}
+    >
+      {broken ? (
+        <span className="media-broken">
+          <ImageOff size={20} aria-hidden="true" />
+          Not available
+        </span>
+      ) : video ? (
+        <video
+          src={`${src}#t=0.1`}
+          preload="metadata"
+          muted
+          playsInline
+          onError={() => setBroken(true)}
+        />
+      ) : (
+        <img src={src} alt="" loading="lazy" draggable={false} onError={() => setBroken(true)} />
+      )}
+      {video && !broken && (
+        <span className="media-play">
+          <Play size={16} fill="currentColor" aria-hidden="true" />
+          {a.duration_ms ? <span>{formatDuration(a.duration_ms)}</span> : null}
+        </span>
+      )}
+      {a.mime === 'image/gif' && !broken && <span className="media-tag">GIF</span>}
+      {extra ? <span className="media-more">+{extra}</span> : null}
+    </button>
+  )
+}
+
+function Grid({ items, message }: { items: Attachment[]; message: Message }) {
+  if (items.length === 1) {
+    const only = items[0] as Attachment
+    return (
+      <Tile
+        attachment={only}
+        message={message}
+        style={singleSize(only)}
+        width={Number(singleSize(only).width) || MAX_W}
+      />
+    )
+  }
+  const shown = items.slice(0, 6)
+  return (
+    <div className={`media-grid n${shown.length}`}>
+      {shown.map((a, i) => (
+        <Tile
+          key={a.id}
+          attachment={a}
+          message={message}
+          width={shown.length === 2 || shown.length === 4 ? 150 : 200}
+          extra={i === 5 && items.length > 6 ? items.length - 6 : undefined}
+        />
+      ))}
+    </div>
+  )
+}
+
+function FileCard({ attachment: a }: { attachment: Attachment }) {
+  const ext = (a.name.split('.').pop() ?? '').slice(0, 4).toUpperCase()
+  return (
+    <button
+      type="button"
+      className="file"
+      aria-label={`Save ${displayName(a.name) || 'file'}`}
+      onClick={() => void saveAttachments([a])}
+    >
+      <span className="file-icon" aria-hidden="true">
+        <FileIcon size={20} />
+        {ext && ext !== a.name.toUpperCase() && <i>{ext}</i>}
+      </span>
+      <span className="file-text">
+        <span className="truncate">
+          <bdi>{displayName(a.name) || 'File'}</bdi>
+        </span>
+        {a.size !== undefined && <span>{formatFileSize(a.size)}</span>}
+      </span>
+      <Download size={16} aria-hidden="true" />
+    </button>
+  )
+}
+
+/** A received file that was not downloaded, with what to do about it. */
+function NotDownloaded({ attachment: a, message }: { attachment: Attachment; message: Message }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const label = displayName(a.name) || 'File'
+  const size = a.size ? ` (${formatFileSize(a.size)})` : ''
+  const retry = (): void => {
+    if (!a.retry_ref) return
+    setBusy(true)
+    setError('')
+    getClient()
+      .retryMedia(message.id, a.retry_ref)
+      .catch((e: unknown) => setError(e instanceof Error ? e.message : 'Could not download it'))
+      .finally(() => setBusy(false))
+  }
+  return (
+    <div className="file file-missing" role="group" aria-label={`${label} was not downloaded`}>
+      <span className="file-icon" aria-hidden="true">
+        <FileIcon size={20} />
+      </span>
+      <span className="file-text">
+        <span className="truncate">
+          <bdi>{label}</bdi>
+          {size}
+        </span>
+        <span>
+          {a.state === 'too_large'
+            ? 'Not downloaded: the file is larger than Atrium keeps.'
+            : 'Not downloaded: the disk is almost full. Free some space and try again.'}
+        </span>
+        {error && <span role="alert">{error}</span>}
+      </span>
+      {a.state === 'low_disk' && a.retry_ref && (
+        <button type="button" className="btn" disabled={busy} onClick={retry}>
+          Try again
+        </button>
+      )}
+    </div>
+  )
+}
+
+/** Everything attached to a message, in the order people expect: stickers, media, audio, files. */
+export function AttachmentList({ message }: { message: Message }) {
+  const missing = message.attachments.filter((a) => a.state)
+  const list = message.attachments.filter((a) => !a.state)
+  const stickers = list.filter((a) => a.kind === 'sticker')
+  const visual = list.filter(isVisual)
+  const audio = list.filter((a) => a.kind === 'audio')
+  const files = list.filter((a) => a.kind === 'file')
+  return (
+    <>
+      {missing.map((a, i) => (
+        <NotDownloaded key={a.retry_ref ?? `missing-${i}`} attachment={a} message={message} />
+      ))}
+      {stickers.map((a) => (
+        <img
+          key={a.id}
+          className="sticker"
+          src={srcOf(a, 200)}
+          alt={displayName(a.name) || 'Sticker'}
+          loading="lazy"
+          draggable={false}
+        />
+      ))}
+      {visual.length > 0 && <Grid items={visual} message={message} />}
+      {audio.map((a) => (
+        <div key={a.id} className="bubble audio-bubble">
+          <VoicePlayer
+            src={srcOf(a)}
+            mediaPath={a.url.startsWith('blob:') ? undefined : a.url}
+            waveform={a.waveform}
+            durationMs={a.duration_ms}
+            label={a.voice ? 'Voice message' : displayName(a.name) || 'Audio'}
+          />
+        </div>
+      ))}
+      {files.map((a) => (
+        <FileCard key={a.id} attachment={a} />
+      ))}
+    </>
+  )
+}
+
+const hostOf = (url: string): string => {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '')
+  } catch {
+    return ''
+  }
+}
+
+const webUrl = (url: string): string | null => {
+  try {
+    const parsed = new URL(url)
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.href : null
+  } catch {
+    return null
+  }
+}
+
+export function LinkCard({ preview }: { preview: LinkPreview }) {
+  const [noImage, setNoImage] = useState(false)
+  const href = webUrl(preview.url)
+  if (!href || (!preview.title && !preview.description && !preview.image_url)) return null
+  return (
+    <a className="link-card" href={href} target="_blank" rel="noreferrer">
+      {preview.image_url && !noImage && (
+        <img
+          src={getClient().mediaUrl(preview.image_url, 360)}
+          alt=""
+          loading="lazy"
+          draggable={false}
+          onError={() => setNoImage(true)}
+        />
+      )}
+      <span className="link-card-text">
+        <span className="link-card-site">
+          {preview.site_name && preview.site_name !== hostOf(preview.url) && (
+            <bdi>{displayName(preview.site_name)} · </bdi>
+          )}
+          {hostOf(preview.url)}
+        </span>
+        {preview.title && (
+          <b>
+            <bdi>{displayName(preview.title)}</bdi>
+          </b>
+        )}
+        {preview.description && (
+          <span className="link-card-desc">
+            <bdi>{displayName(preview.description)}</bdi>
+          </span>
+        )}
+      </span>
+    </a>
+  )
+}
+
+export function LocationCard({ location }: { location: GeoLocation }) {
+  const coords = `${location.lat.toFixed(4)}, ${location.lng.toFixed(4)}`
+  return (
+    <a className="place" href={mapUrl(location)} target="_blank" rel="noreferrer">
+      <span className="place-pin" aria-hidden="true">
+        <MapPin size={20} />
+      </span>
+      <span className="place-text">
+        <b className="truncate">{location.name || 'Shared location'}</b>
+        <span className="truncate">{coords}</span>
+      </span>
+      <span className="place-open">Open in map</span>
+    </a>
+  )
+}

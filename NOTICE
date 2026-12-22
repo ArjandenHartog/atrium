@@ -1,0 +1,61 @@
+Atrium
+Copyright (C) 2026 The Atrium contributors
+
+Atrium is licensed under the GNU Affero General Public License, version 3 only.
+See the LICENSE file.
+
+Atrium includes or links against the third-party components below. Each keeps
+its own licence and copyright. Licences were checked in the Go module cache and
+in node_modules. The list covers direct dependencies and the main transitive
+ones; `go list -m all` (in core/) and `npm ls` (in app/) give the complete set.
+
+Core (Go)
+
+  Network connectors (mautrix bridgev2)
+    whatsapp, telegram, slack, meta (Instagram and Messenger), linkedin,
+    twitter, gmessages, bluesky (go.mau.fi/mautrix-* and maunium.net/go/*)
+                                               AGPL-3.0-or-later
+    The upstream repositories add a LICENSE.exceptions file that grants extra
+    permissions to specific third parties. Those exceptions do not apply to
+    Atrium; Atrium uses these connectors under the plain AGPL-3.0.
+
+  maunium.net/go/mautrix, go.mau.fi/util       MPL-2.0
+  go.mau.fi/whatsmeow                          MPL-2.0
+  github.com/coder/websocket                   ISC
+  github.com/rs/zerolog                        MIT
+  golang.org/x/text and other golang.org/x     BSD-3-Clause
+  gopkg.in/yaml.v3                             MIT and Apache-2.0
+  modernc.org/sqlite (pure-Go SQLite)          BSD-3-Clause
+  imroc/req (patched fork, see core/go.mod)    MIT
+  slack-go/slack (patched fork, see core/go.mod)
+                                               BSD-2-Clause
+  core/third_party/webp (local stand-in using gen2brain/webp, which embeds
+  libwebp as WebAssembly)                      see that module and libwebp (BSD-3-Clause)
+
+  Source code for the MPL-2.0 files is available from the upstream projects.
+  Atrium does not modify those files.
+
+App (Node)
+
+  Electron                                     MIT
+  React, React DOM                             MIT
+  zustand                                      MIT
+  virtua                                       MIT
+  qrcode                                       MIT
+  lucide-react (icons)                         ISC
+  emojibase-data (emoji data)                  MIT
+  Inter, via @fontsource-variable/inter        SIL Open Font License 1.1
+  Network logos (app/src/renderer/src/lib/logos.ts)
+    Paths from Simple Icons                    CC0-1.0
+    LinkedIn and Slack marks do not come from Simple Icons; see logos.ts
+
+Build and test tools (Vite, electron-vite, electron-builder, Vitest, TypeScript,
+ESLint, Prettier and their dependencies) are used to build Atrium but are not
+shipped in the application. Check their package.json files for licences.
+
+Trademarks
+
+WhatsApp, Telegram, Signal, Instagram, Messenger, LinkedIn, Slack, Discord,
+Google Messages, X, Bluesky and other names and logos are trademarks of their
+respective owners. Atrium uses them only to show which network a chat belongs
+to. Atrium is not affiliated with, sponsored by or endorsed by any of them.

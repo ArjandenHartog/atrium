@@ -1,0 +1,470 @@
+# Account and sync
+
+An Atrium account is optional. Without one, Atrium works fully on one computer.
+With one, a second computer you sign in on looks the same: settings, labels,
+merged contacts, your own chat names, pins, mutes, snoozes, archive, low
+priority, reminders, scheduled messages, snippets, bookmarks, drafts and the list
+of networks you use.
+
+Everything is encrypted on your computer before it is sent. The sync server
+stores sealed blobs and cannot read a name, a setting or a message.
+
+## Two different accounts
+
+- The **Atrium account** is only for sync. It has a name and a password.
+- A **network account** (Signal, WhatsApp and so on) is the account you already
+  have on that network.
+
+They are unrelated. Signing out of, losing or deleting your Atrium account never
+changes, disconnects or deletes a network account, and no network password,
+session or message is ever sent to the sync server.
+
+## What syncs and what does not
+
+Synced, per item, so two computers can change different things at once:
+
+| Item | Notes |
+| --- | --- |
+| Labels, and which chats have them | |
+| Chat state | pinned, archived, low priority, muted, snoozed, mentions only, your own chat name |
+| Contacts | which people you merged, and the name you gave them |
+| Bookmarks, reminders | a reminder that fired on one computer is gone on the others |
+| Scheduled messages | sent exactly once, by the computer that made them (see below) |
+| Settings and snippets | one key at a time, from a fixed list of known settings (look, notifications, privacy choices, snippets, per-chat choices). Settings that belong to one screen or computer (text size, compact mode, hotkeys, quiet hours) stay local unless you switch "Sync computer-specific settings" on. The address of an AI service is never synced, and neither is anything that looks like a key, token or password. A key that is not on the list, or a value of the wrong kind, is refused when you save it and ignored when it arrives |
+| Drafts | text only, not attachments. A draft you are typing in is never overwritten |
+| Networks you use | name, kind and on which of your computers each is connected |
+
+Not synced, on purpose:
+
+- **Network sign-ins and their keys.** Each computer links its networks itself.
+  After you sign in, Atrium shows "Connect these on this computer too" with one
+  click per network. You can skip it and come back to it.
+- **Message history.** It comes from the networks, per computer, and what is
+  available differs per network (some send history to a new device, some do not).
+- **Attachments and media.**
+
+## How it is protected
+
+- **Password**: Argon2id (3 passes, 64 MiB, 4 lanes) with a random salt per
+  account, about 60 ms and 64 MiB on a recent 16-core computer (measured in a test,
+  see below). HKDF splits the result into a login key (sent to the server, which
+  hashes it again) and a wrap key (never sent). The cost is stored with the
+  account so it can be raised. A client never accepts a cost below its own default
+  or above a ceiling (8 passes, 256 MiB, 16 lanes), and never accepts less than it
+  saw before for the same account on that server. A server that offers a cheaper
+  derivation, or that changes its answer between asking for the salt and logging
+  in, is refused before any login key is sent. This is tested with a server that
+  lies.
+- **Data key**: 32 random bytes, made on the first device. It is stored on the
+  server only wrapped twice: with the wrap key and with the recovery key. Changing
+  the password re-wraps it; the data key and the records stay.
+- **Replacing the key (re-key)**: a new recovery key, "sign this computer out" with
+  the password, and "also replace the key" when changing the password all make a
+  new data key, seal every record again, send them to a staging area on the server,
+  and swap them in one step. The server holds one staging per account. What is
+  staged counts against the account's room (the same limit as the records). The swap
+  is refused unless it names exactly the staged records (a hash over all of them
+  is part of what the password or the proof covers), the count matches, nothing
+  changed on another computer in between, and the staging was touched in the last
+  15 minutes (an abandoned one is dropped). Another session cannot replace a
+  staging that is running without the password or a proof. A stop half way changes
+  nothing. The old data key, the old recovery key and any old copy of the
+  database open nothing that is written after that. They still open what a
+  server or backup holder copied earlier: a re-key cannot reach back. After the
+  swap every other session of the account is read-only: the server refuses its
+  pushes, approvals and password or key changes (`409 epoch_stale`) until that
+  computer has signed in with the password once, so a computer that was off
+  during the re-key can never write records under the old key. It keeps what was
+  changed on it and sends it again under the new key. A record that cannot be
+  opened (damaged, or written by something that never had the key) is left out of
+  the new key and the person is told how many; it never blocks a re-key.
+- **Records**: XChaCha20-Poly1305 with a random 24-byte nonce, padded to a
+  multiple of 256 bytes. The associated data binds each blob to the account and to
+  its record id, so a blob cannot be moved to another record or account. Record
+  ids are HMACs, so the server learns neither the type nor the name of an item.
+- **Proof of the data key**: actions that must not be possible with a stolen
+  session alone (a new password without the old one, a new recovery key, deleting
+  the account, a re-key) need either the password or a signature with a key
+  derived from the data key. The signature covers a one-time challenge of the
+  server, the kind of action and the exact data of the request, so it cannot be
+  replayed or used for something else. The server stores only the public key.
+- **Recovery key**: 14 groups of 4 characters (no 0, 1, I or O) with a checksum
+  group, so a typo is caught on the spot. Making a new one is a re-key (above),
+  and asks for the password: the old key stops working on everything new.
+- **Approve on another device**: a new device can be approved from one that is
+  signed in instead of typing a long key. The new device shows a 6-digit code and
+  the person types it on the approving device; it is never shown there, and three
+  wrong codes cancel the request. The exchange is an ephemeral X25519 key
+  agreement. The new device commits to its key and a nonce when it asks; the
+  approving device pins that commitment before it offers its own key, and only
+  then does the new device open it. A server in the middle cannot pick a key that
+  gives a matching code, because it would have to know the approver's key in
+  advance (tested with a server that swaps the key at that point). The data key,
+  the session token and the account's password cost travel sealed with the agreed
+  key; the server keeps only a hash of the new device's token. (A server that wanted a session could make its own, so this limits what a copy of the database gives, not what a hostile running server can do.)
+- **On the device**: the session token and the data key are kept in
+  `credentials.json` in the `sync` folder of the core's data folder. On Windows the file is sealed with DPAPI
+  (bound to your Windows user; Atrium adds a fixed value that is
+  in its source code and is not a secret, so DPAPI is the only protection), so a copy
+  of the folder on another account or computer is useless. Elsewhere it is only readable by your
+  user (mode 0600), the same as other secrets Atrium keeps; there is no keychain
+  use yet. A person or program running as you can still read it.
+- **Sessions**: a device that has not been seen for 180 days (server setting) is
+  signed out and asks for the password once.
+- **Transport**: the apps refuse plain `http` except for `localhost`. The server
+  itself speaks plain HTTP and expects a proxy that ends TLS.
+- **Clocks**: the app learns how far its clock is from the server's (from the
+  `Date` header, up to 10 years) and stamps changes with the corrected time. A
+  stamp that arrives more than 5 minutes ahead of correct time is brought back to
+  that, so a computer with a wrong clock cannot win every later edit.
+
+### Forgot your password
+
+1. Another signed-in computer can set a new password (no old one needed).
+2. Otherwise use the recovery key. It sets a new password and gives you a new
+   recovery key.
+3. If everything is lost, "Start over" removes only the encrypted sync data on the
+   server, after a waiting time: 30 days by default, or 1 hour if you can show
+   the old password or the recovery key (for example when only the account is
+   wanted back). Any sign-in or any signed-in device during that time cancels it
+   and tells that device ("a start over was cancelled"), so you will not see the
+   request waiting on a signed-in computer. Networks and messages on a computer
+   that still works are never removed.
+
+If the password, the recovery key and every signed-in computer are gone, nobody
+can recover the synced data. That is what end-to-end encrypted means here.
+
+### After a password or key change
+
+Other computers keep working after a normal password change. If you choose to sign
+the others out, or recover with the recovery key, each of them asks once for the
+new password and then continues with the same data. A computer never shows
+unreadable data and never silently stays on an old key: until it can read the
+account, it applies nothing and sends nothing. After a re-key the other computers
+stay shut out until they get the password once. What was changed on a computer
+in the meantime stays on it, and is sent after that.
+
+## Sign out, delete
+
+- **Sign out** asks whether to keep networks and messages on this computer (the
+  default) or remove them. Atrium never disconnects networks by surprise. Scheduled
+  messages made on another computer are taken off this computer's list, because it
+  could not send them.
+- **Delete account** removes the encrypted data and the account from the server.
+  Every computer keeps what it has, and network accounts are untouched.
+
+## Scheduled messages
+
+A scheduled message is sent by the computer that made it, and only by that one.
+Other computers show it and can edit or cancel it, but their scheduler skips it.
+If the computer that made it is off or gone at the time, it is sent when that
+computer is next online, not by another one. The computer marks it as sending
+before anything leaves, and removes it when the network took it; the removal
+syncs. If the program ends in between, the message is not lost and not sent a
+second time on its own: after the restart it stays on the list as "This message
+may not have been sent", and the person chooses "Send again" or "Discard". "Send now" from another computer is refused with a clear message, so a
+message is never sent twice; change the time or cancel it there, or use the
+computer that made it.
+
+## How often a computer asks
+
+Every change on one computer wakes the other computers of the account, which then
+read once or twice. The server pauses briefly after a wake-up (a fifth of a second),
+so a burst of writes is answered once. Reading is limited per computer (300 calls
+a minute) and per account (3000 a minute, for a runaway program); ten computers
+that follow steady writing stay far below that. If a limit is hit anyway, Atrium
+waits a few seconds and tries again, without showing an error.
+
+## Conflicts
+
+Each item is a record made of fields, and each field carries a hybrid logical
+clock (wall time, a counter and a device id). Merging two copies keeps, per field,
+the one with the higher stamp, and deletions are tombstones. Merging is
+commutative, associative and idempotent, so devices that were offline, saw changes
+in another order or have clocks that are off still end up identical. A device's
+clock never goes back and adopts the stamps it sees (after the clamp described
+under "How it is protected"), so a change made after seeing another one always
+wins even if the local clock is wrong. A computer whose clock is far off is
+corrected by the server's time, tested with one that is a year ahead. One
+limit: if the server's time is not available at all (a proxy that removes the
+`Date` header), a computer with a far-off clock still writes odd stamps; the
+others read them as at most 5 minutes ahead, and that computer can fall out of
+step until its clock is fixed.
+
+On the first sign-in the two sides are merged and neither loses anything; what was
+already on a computer never beats something someone deliberately changed on
+another one.
+
+The server keeps one counter per account. Every pull asks for "after revision N
+with tag T". If the server does not recognise the tag (an older backup was
+restored, or old history was trimmed) it says so and the client pulls everything
+again and pushes what the server lacks. Nothing is lost, and the app shows a short
+notice.
+
+### A server that goes back without saying so
+
+Each device remembers the highest revision it has seen. If the server later shows
+a lower one, or sends older versions of records the device already has, without
+announcing a new history (a restore it did not report, or someone with access to
+the server), the device pauses syncing and shows "The server shows older data than
+before" with a "Keep syncing anyway" button. Nothing is changed or sent until the
+person accepts. This is tested with a server that lowers the revision and with one
+that replays old records. What it cannot do: a brand-new device has no memory, so
+it cannot know that what it is given is old; a server that simply withholds new
+records, or deletes records and keeps the history consistent, looks the same as a
+quiet account. Withholding is not detectable.
+
+## Running the server
+
+One static binary (`core/cmd/atrium-sync`), no CGO, SQLite inside. Exactly one
+instance per data folder.
+
+```
+go build -o atrium-sync ./cmd/atrium-sync     # in core/
+ATRIUM_SYNC_INVITE_CODE=... ./atrium-sync
+```
+
+Environment:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `PORT` | `8080` | Listen on `0.0.0.0:PORT` |
+| `ATRIUM_SYNC_ADDR` | | Full listen address, overrides `PORT` |
+| `ATRIUM_SYNC_DATA` | `./data` | The one writable folder |
+| `ATRIUM_SYNC_SIGNUP` | `invite` | `invite`, `open` or `closed`. In `invite` mode with no code set nobody can sign up |
+| `ATRIUM_SYNC_INVITE_CODE` | | Code people enter when they create an account |
+| `ATRIUM_SYNC_QUOTA_MB` | `50` | Per account |
+| `ATRIUM_SYNC_MAX_DATA_MB` | `2048` | Writes are refused at 95 % of this size of the data folder. `-1` removes the limit |
+| `ATRIUM_SYNC_MAX_ACCOUNTS` | `1000` | Most accounts when sign-up is `open` (invite mode is limited by the code). `-1` removes the limit |
+| `ATRIUM_SYNC_SESSION_DAYS` | `180` | A device not seen for this long is signed out |
+| `ATRIUM_SYNC_TRUSTED_PROXY` | none | Addresses or ranges (CIDR) of your proxy, comma separated; only from these is `X-Forwarded-For` believed. See "Behind a reverse proxy" |
+| `ATRIUM_SYNC_RESET_DAYS` | `30` | Waiting time of "Start over" without proof (with the password or recovery key it is 1 hour) |
+| `ATRIUM_SYNC_SNAPSHOT_HOURS` | `6` | Consistent backup copy interval, `0` is off |
+
+Limits that always apply: wrong passwords and wrong recovery keys are delayed
+per account name and per address (an address that the account used before gets a
+more generous allowance, and a stranger cannot lock the owner out), sign-up is
+limited per address, requests of a signed-in account are limited per account, and
+pairing requests are limited per account name and address with no global cap. If
+many clients arrive from one address (a proxy that is not configured), see
+"Behind a reverse proxy": they are not lumped into one strict allowance silently.
+There are no paid limits, no email and no analytics. Logs contain no request
+bodies and no account names or addresses. The one
+exception is the warning about a proxy that is not configured: it names the address of that
+proxy (never of a client).
+
+### Read-only container
+
+`core/Dockerfile` builds the image (`docker build -t atrium-sync core`); `deploy/sync/`
+has compose examples and an `.env.example`. The container runs as a non-root user with a read-only
+root filesystem. Only `/tmp` (tmpfs) and the one data folder are writable. SQLite
+uses write-ahead logging with temp files in memory, so it needs nothing else.
+
+- **Session token alone**: signing out another device, approving a new one, confirming the
+  recovery key and changing keys all need the password or a proof made with the data key,
+  so a stolen token cannot do any of them.
+- **Busy database**: when the one writer is taken for more than 15 seconds the answer is
+  `503 busy`; the app waits quietly and tries again.
+- **Full disk**: writes are refused with `507 storage_full` and a clear message in
+  the app; reading and signing in keep working and nothing is corrupted.
+- **Shutdown**: on `SIGTERM` the server stops taking requests, finishes the ones
+  in progress (8 seconds), checkpoints the write-ahead log and exits. Apps
+  reconnect with random delays and lose nothing; their queue waits.
+- **Proxy**: the server listens on plain HTTP behind a proxy that ends TLS
+  (`deploy/sync/compose.proxy.example.yml` with `Caddyfile.example` is a working
+  setup with automatic certificates; see "Behind a reverse proxy"). Long
+  polls last at most 25 seconds and then answer, so they stay under typical proxy
+  idle timeouts. If long polls keep failing the app falls back to normal polling
+  (about every 20 seconds).
+- **Health**: `GET /healthz`, or `atrium-sync -healthcheck` for container checks.
+
+### Behind a reverse proxy
+
+The server sees the address of whatever connects to it. Behind a proxy that is the
+proxy, so every client would look like one address and share one allowance of
+attempts. Tell the server which peers are proxies and it reads the client from
+`X-Forwarded-For`:
+
+- `ATRIUM_SYNC_TRUSTED_PROXY` takes addresses and ranges, for example
+  `172.28.0.0/24` or `203.0.113.7, 10.0.0.0/8`.
+- The header is only believed from those peers. Entries are read from the right:
+  the first address that is not itself a trusted proxy is the client, so an address
+  a client wrote at the left of the header is never used. An entry may be written
+  `1.2.3.4`, `1.2.3.4:5678`, `[2001:db8::1]:443` or with an IPv6 zone (the zone is
+  dropped). At the first entry that cannot be read as an address the search stops and
+  the proxy's own address is used: whatever stands to the left of it cannot be trusted.
+- **Required behind a proxy.** Without it every client counts as the proxy's address.
+  That fails on the safe side (one shared allowance of wrong passwords, so a bot can make
+  logins for one name wait for everybody behind the proxy), and the server says so:
+  a warning at startup when the variable is empty, the same warning in the log (repeated
+  every hour while it lasts) and a `hint:` line in the `/healthz` answer. A wrong value,
+  such as a range that does not contain the proxy, looks the same.
+- The compose example puts the proxy and the server on a private network with a
+  fixed range and sets the variable to it; only the proxy is published. Copy
+  `.env.example` to `.env` and `Caddyfile.example` to `Caddyfile`, put your domain in
+  it and run `docker compose -f compose.proxy.example.yml up`. (Not built or run
+  in testing: Docker was not available.)
+- **A managed container host, where the proxy address is not known in advance**:
+  start the server with the variable empty and send one request to the public
+  address (open `/healthz` in a browser). The proxy adds `X-Forwarded-For`, the server
+  sees it coming from an address it does not trust and logs one warning, once,
+  with the exact line to use: `ATRIUM_SYNC_TRUSTED_PROXY=<address>/32`. Proxies of such
+  hosts are usually a pool, so use the private network that contains it (for example
+  `10.0.0.0/8` or what the host documents), not the single address. Only do this when
+  nothing but the host's proxy can reach the container: someone who can connect to it
+  directly from inside that network could write the header themselves.
+- **Until it is set**: a private address (10/8, 172.16/12, 192.168/16, 100.64/10,
+  loopback, link-local) that sends forwarded-for headers is probably a proxy, but
+  the header is not believed, because anyone could write it. All its clients count
+  as one address. That address gets 20 times the usual allowance for plain requests, so
+  one bot cannot keep everybody else from using the service. The allowance for wrong
+  passwords, recovery keys and invite codes is not widened: it stays as strict as for
+  any one address. A public address that sends the header gets no extra room.
+
+### Backup and restore
+
+The data folder is the database (`sync.db`, `-wal`, `-shm`), the server key
+(`server.key`) and `snapshots/sync.db`. A plain file copy of a database that is
+being written can be inconsistent, so the server writes a consistent copy to
+`snapshots/sync.db` every few hours (`VACUUM INTO`) and at start. Back up the whole
+folder daily; to restore, stop the server, put the folder back and, if the main
+database looks damaged, replace `sync.db` with `snapshots/sync.db` and delete the
+`-wal` and `-shm` files. Keep `server.key` with the database: it is the secret
+used to hash logins, and without it nobody can sign in.
+
+After restoring an older copy, devices that are ahead notice that the server's
+revision went back, show a notice, and push what the server lacks. This is tested.
+
+## What a server operator sees
+
+The account name you chose, when the account was made, how many records and bytes
+it holds, the sign-in times and the generic platform label of each device (for
+example "Windows computer"), and your IP address while a request is handled (kept
+in memory for rate limiting, and as a one-way hash for "known address" checks,
+not logged). Device names, networks, chat names and everything else are inside
+sealed records.
+
+## Threat model
+
+Protects against: a curious or compromised server or backup reading content; a
+network observer (with TLS); a stolen database dump being cracked without the
+password (Argon2id, per-account salt, a cost the client refuses to lower); a
+server that tries to move or mix records between records or accounts; a server
+that lies during device approval (see above); a server or a stolen session alone
+changing the password, the recovery key or deleting the account (these need the
+password or the data key); a server that serves older data than a device has seen
+(detected, with the limits below); a computer with a wrong clock deciding every
+later edit.
+
+### A stolen database or backup
+
+What the holder gets: account names, sizes, times, a salted Argon2id derivation of
+a login key (hashed again with the server's own secret, so without `server.key`
+nothing can even be checked), the data key wrapped with the password and wrapped
+with the recovery key, and the sealed records. To read anything they must guess the
+password (the recovery key has 14 random groups and is not guessable). After the
+account owner replaces the key, what was copied earlier stays readable by whoever
+could open it: only data written after the re-key is protected from a copy of the
+old state. If you suspect a copy exists, change to a long password and replace the
+key.
+
+### A stolen device that is unlocked (or malware as you)
+
+Whoever can use the app on an unlocked computer, or read your user's files, has
+everything that computer has. For sync that is the session and the data key: they
+can read all synced data, change it, change the password, make a new recovery
+key, delete the account and approve other computers, because the data key proves
+the account. The app has no extra lock of its own. The same device also holds
+the network sessions (`core/bridges`) and the message history in clear, so the
+networks and the local messages are exposed too, and sync is the smaller part of
+it. What to do if it happens: from another computer remove the lost one with the
+password ("Your computers", Sign out, which replaces the key so the copy cannot read
+what is written after), change the password, and on each network sign out the
+linked devices (Signal, WhatsApp and so on) because Atrium cannot do that for
+you. What the thief already copied stays copied. Full disk encryption and a
+screen lock are the real protection here.
+
+A session token alone (a leaked log, a stolen token without the computer) is
+weaker than that: it can read the encrypted records and sign out its own device,
+but it cannot sign out another computer, confirm a recovery key, change the
+password or approve a pairing without the password or the data key. Signing out
+another computer asks for one of them, and a session from before a key
+replacement is refused for these actions until its owner enters the password once.
+(The app proves it with the data key it already holds, so signing out a computer
+without typing the password still works; the app then advises replacing the key.)
+
+Does not protect against:
+
+- A **malicious server withholding or deleting** records, or serving an old
+  state. Old blobs cannot overwrite newer fields (merging only moves forward), but
+  deletion cannot be proven. A device that has seen a newer revision notices and
+  pauses; a new device cannot.
+- A **weak password**. Offline guessing of a stolen database is limited only by
+  Argon2id and the password. The minimum is 10 characters.
+- **Malware or another user on your computer**: the data key sits in a file that
+  only your user can read, sealed with DPAPI on Windows. Anything running as you
+  can read it.
+- A **device that was signed out but not re-keyed**: it keeps the old data key. It
+  is signed out of the server, but a copy of old data it held stays readable to it.
+  The app advises replacing the key.
+- The **server owner seeing the account name**, sign-in times and sizes.
+- A person who can read your screen while you approve a device: type the code and
+  only approve a device you started yourself.
+- **Lock-out of a known name**: repeated wrong passwords delay sign-in for that
+  name from an address the account did not use before; from addresses it used,
+  the allowance is larger. A stranger can slow down a sign-in from a new place,
+  never get in and not lock out your usual computers.
+- **Start over** cannot be authenticated (the point is that everything is lost),
+  so without the password or recovery key it is protected only by the 30-day
+  waiting time and by being cancelled whenever a signed-in device is online.
+
+Where an outside review should look: `core/internal/sync/crypt` (key derivation,
+wrapping, record sealing, proofs, pairing), `core/internal/syncserver`
+(authentication, throttling, the start-over time lock, pairing, the re-key swap
+and the reset/restore logic), `core/internal/sync` (merge rules, the settings
+allowlist, rollback detection, `credentials.json` handling) and the HTTP surface
+in `core/internal/api/sync.go`. Run the tests in `core/internal/sync`
+(`e2e_security_test.go`) and `core/internal/syncserver` (`internal_test.go`): they are
+the attacks of an earlier review, kept as tests.
+
+### What was measured
+
+The whole sync suite ran once with the production password cost
+(`ATRIUM_TEST_PROD_KDF=1`). One derivation took about 60 ms and 64 MiB on a
+16-core development computer; expect a few hundred ms on a slow laptop. A test
+also puts the server behind a TLS proxy that cuts idle connections after 60 s
+(`ATRIUM_TEST_PROXY=1`): changes still arrive through the long poll and a push
+after 65 s of idle works on a connection that was cut. The Docker image has not
+been built or run.
+
+## Record format
+
+A record is JSON inside the sealed blob: `{"t": type, "k": key, "f": {field:
+{"v": value, "h": stamp}}, "x": tombstone stamp}`, format byte `1`. Types are
+`label`, `chat`, `ident`, `mark`, `rem`, `sch`, `net`, `dev` and `set`. A new
+type is just a new `t`; old clients store but ignore types they do not know.
+
+## Optional: syncing message history (not built)
+
+Today messages come from the networks per computer. A history sync would be
+optional, off by default and end-to-end encrypted. What it would take:
+
+- **Size and quota**: text is small but history is large (a busy account is
+  hundreds of MB over years, more with media). It needs its own, much larger
+  quota, a per-chat choice of how far back to go, and attachments left out or
+  stored separately with a hard cap. The 256 KiB record limit means one record per
+  small batch of messages, not per message.
+- **Format**: records of the same format, type `msg`, keyed by network, account,
+  chat and a time bucket, so a chat is a few hundred records that can be fetched
+  and merged independently. Edits and deletions are fields and tombstones as today.
+- **Ordering**: network timestamp plus the network's own message id is the order,
+  not arrival order; the merge must be idempotent so a message that comes from the
+  network and from sync becomes one.
+- **Search**: the server cannot search sealed data, so search stays local. A
+  computer that has not downloaded a chat cannot search it. A searchable
+  encrypted index would leak patterns and is not proposed.
+- **Risks**: a bigger, longer-lived pile of ciphertext that the password and the
+  recovery key protect for years; deleted or disappearing messages would live on in
+  backups unless deletions are synced and honoured everywhere; a lost key means a
+  lost history; storage cost falls on whoever runs the server. It must be a clear
+  opt-in per network, say what leaves the computer, and never be on by default.

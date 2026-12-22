@@ -1,0 +1,180 @@
+// Starts the built app against the demo core and drives it over the DevTools protocol.
+// Used by screenshots.mjs and smoke.mjs. Needs `npm run build` and a core binary first.
+import { spawn } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const appDir = join(dirname(fileURLToPath(import.meta.url)), '..')
+const electron = createRequire(import.meta.url)('electron')
+/** ATRIUM_OUT runs a build in another folder than "out". */
+const entry = process.env.ATRIUM_OUT
+  ? join(appDir, process.env.ATRIUM_OUT, 'main/index.js')
+  : appDir
+const exe = process.platform === 'win32' ? 'atriumd.exe' : 'atriumd'
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+/**
+ * exe: start a packaged Atrium instead of the build in out/. env: extra variables for the app.
+ * profile: keep this user-data folder (and do not delete it) instead of a temporary one.
+ * timeout: how long to wait for the window, in ms (a portable build unpacks itself first).
+ */
+export async function launch({
+  demo = true,
+  port = 9333,
+  args = [],
+  exe: packaged,
+  env = {},
+  profile: own,
+  timeout = 20_000,
+} = {}) {
+  const profile = own ?? mkdtempSync(join(tmpdir(), 'atrium-e2e-'))
+  // A packaged app ignores ATRIUM_CORE_ARGS unless this flag is on its command line.
+  const flags = [
+    `--user-data-dir=${profile}`,
+    `--remote-debugging-port=${port}`,
+    ...(packaged ? ['--atrium-dev'] : []),
+    ...args,
+  ]
+  const child = spawn(packaged ?? electron, packaged ? flags : [entry, ...flags], {
+    env: {
+      ...(packaged ? {} : { ATRIUM_CORE: join(appDir, '../core/bin', exe) }),
+      ...process.env,
+      ATRIUM_CORE_ARGS: demo ? '--demo' : '',
+      ELECTRON_RENDERER_URL: '',
+      ...env,
+    },
+    stdio: ['ignore', 'inherit', 'inherit'],
+  })
+
+  let target
+  for (let i = 0; i < timeout / 200 && !target; i += 1) {
+    await sleep(200)
+    const list = await fetch(`http://127.0.0.1:${port}/json`)
+      .then((r) => r.json())
+      .catch(() => [])
+    target = list.find((t) => t.type === 'page' && t.url.startsWith('atrium://'))
+  }
+  if (!target) {
+    child.kill()
+    throw new Error('The app window did not open')
+  }
+
+  const socket = new WebSocket(target.webSocketDebuggerUrl)
+  await new Promise((resolve, reject) => {
+    socket.onopen = resolve
+    socket.onerror = reject
+  })
+  let id = 0
+  const pending = new Map()
+  const problems = []
+  socket.onmessage = ({ data }) => {
+    const message = JSON.parse(data)
+    if (message.id) {
+      const { resolve, reject } = pending.get(message.id)
+      pending.delete(message.id)
+      if (message.error) reject(new Error(message.error.message))
+      else resolve(message.result)
+    } else if (message.method === 'Runtime.exceptionThrown') {
+      problems.push(message.params.exceptionDetails.exception?.description ?? 'exception')
+    } else if (message.method === 'Log.entryAdded' && message.params.entry.level === 'error') {
+      problems.push(`${message.params.entry.text} ${message.params.entry.url ?? ''}`)
+    } else if (message.method === 'Runtime.consoleAPICalled' && message.params.type === 'error') {
+      problems.push(message.params.args.map((a) => a.value ?? a.description).join(' '))
+    }
+  }
+  const send = (method, params = {}) =>
+    new Promise((resolve, reject) => {
+      id += 1
+      pending.set(id, { resolve, reject })
+      socket.send(JSON.stringify({ id, method, params }))
+    })
+  await send('Runtime.enable')
+  await send('Log.enable')
+  await send('Page.enable')
+
+  const evaluate = async (expression) => {
+    const { result, exceptionDetails } = await send('Runtime.evaluate', {
+      expression,
+      awaitPromise: true,
+      returnByValue: true,
+    })
+    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? 'eval failed')
+    return result.value
+  }
+
+  const page = {
+    pid: child.pid,
+    profile,
+    problems,
+    evaluate,
+    sleep,
+    async waitFor(expression, timeout = 10_000) {
+      const end = Date.now() + timeout
+      while (Date.now() < end) {
+        if (await evaluate(`!!(${expression})`).catch(() => false)) return
+        await sleep(50)
+      }
+      throw new Error(`Timed out waiting for ${expression}`)
+    },
+    /** Clicks the first element matching the selector whose text or label contains `text`. */
+    async click(selector, text = '') {
+      const point = await evaluate(`(() => {
+        const el = [...document.querySelectorAll(${JSON.stringify(selector)})].find((e) =>
+          (e.textContent + ' ' + (e.getAttribute('aria-label') ?? '')).includes(${JSON.stringify(text)}))
+        if (!el) return null
+        el.scrollIntoView({ block: 'nearest' })
+        const r = el.getBoundingClientRect()
+        return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+      })()`)
+      if (!point) throw new Error(`Nothing to click: ${selector} "${text}"`)
+      const base = { ...point, button: 'left', clickCount: 1 }
+      await send('Input.dispatchMouseEvent', { ...base, type: 'mouseMoved' })
+      await send('Input.dispatchMouseEvent', { ...base, type: 'mousePressed' })
+      await send('Input.dispatchMouseEvent', { ...base, type: 'mouseReleased' })
+    },
+    type: (text) => send('Input.insertText', { text }),
+    /** modifiers: 1 alt, 2 ctrl, 4 meta, 8 shift */
+    async key(key, modifiers = 0) {
+      const codes = { Enter: 13, Escape: 27, ArrowDown: 40, ArrowUp: 38, Tab: 9 }
+      const code = codes[key] ?? key.toUpperCase().charCodeAt(0)
+      const event = { key, modifiers, windowsVirtualKeyCode: code }
+      const text = key === 'Enter' ? '\r' : key.length === 1 && !(modifiers & 6) ? key : undefined
+      await send('Input.dispatchKeyEvent', {
+        ...event,
+        type: text ? 'keyDown' : 'rawKeyDown',
+        text,
+      })
+      await send('Input.dispatchKeyEvent', { ...event, type: 'keyUp' })
+    },
+    /** Fixed size, so screenshots do not depend on the screen. */
+    size: (width, height, scale = 1) =>
+      send('Emulation.setDeviceMetricsOverride', {
+        width,
+        height,
+        deviceScaleFactor: scale,
+        mobile: false,
+      }),
+    async screenshot(file) {
+      const { data } = await send('Page.captureScreenshot', { format: 'png' })
+      writeFileSync(file, Buffer.from(data, 'base64'))
+    },
+    async close() {
+      const gone = new Promise((resolve) => child.once('exit', resolve))
+      void send('Browser.close').catch(() => undefined)
+      await Promise.race([gone, sleep(5000)])
+      child.kill()
+      await sleep(500)
+      if (own) return
+      try {
+        rmSync(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 300 })
+      } catch (error) {
+        // A virus scanner can hold a file for a while; a left-over folder is no failed test.
+        console.warn(`could not remove ${profile}: ${error.code}`)
+      }
+    },
+  }
+  return page
+}

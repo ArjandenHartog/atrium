@@ -1,0 +1,319 @@
+import type { CoreConnection, CoreStatus } from '@shared/ipc'
+import type { StreamHandle } from '@/api/client'
+import { createHttpClient, type AtriumClient } from '@/api/http'
+import { getClient, setClient } from '@/api/session'
+import type { Chat, ChatFilter, LoginStep, Message, Reminder, StreamEvent } from '@/api/types'
+import { shouldNotify } from '@/lib/chats'
+import { isQuiet } from '@/lib/prefs'
+import { playSound } from '@/lib/sound'
+import { applyEvent, applyEvents, indexById } from './reducers'
+import { conversationKeyOfChat } from './selectors'
+import type { Get, Set } from './slice'
+import type { Actions } from './types'
+
+type ConnectionActions = Pick<Actions, 'connect' | 'retryCore' | 'loadAll' | 'handleEvent'>
+
+const TYPING_TTL_MS = 8000
+
+let stream: StreamHandle | null = null
+let sessionToken: string | null = null
+let initialLoadStarted = false
+/** Events that arrive while a full load is in flight; applied again on top of its snapshot. */
+let loadsInFlight = 0
+let duringLoad: StreamEvent[] = []
+
+/**
+ * Stream events wait here and are applied together, once per frame. A burst of hundreds of
+ * messages then costs one store update and one render. A timer covers a covered or minimised
+ * window, where frames do not run, so nothing is shown late or lost when it comes back.
+ */
+let queue: StreamEvent[] = []
+let queuedIds = new Set<string>()
+let flushScheduled = false
+
+const CHAT_PAGE = 200
+/** Enough to fill the inbox at once; the rest follows without holding up the window. */
+const FIRST_PAGES = 3
+
+interface ChatSnapshot {
+  chats: Chat[]
+  /** Where each list goes on after the first pages. */
+  rest: { filter: ChatFilter; cursor: string }[]
+}
+
+async function fetchFirstChats(client: AtriumClient): Promise<ChatSnapshot> {
+  const chats: Chat[] = []
+  const rest: ChatSnapshot['rest'] = []
+  for (const filter of ['inbox', 'later'] as ChatFilter[]) {
+    let cursor: string | undefined
+    for (let page = 0; page < FIRST_PAGES; page += 1) {
+      const result = await client.chats({ filter, cursor, limit: CHAT_PAGE })
+      chats.push(...result.chats)
+      cursor = result.next_cursor
+      if (!cursor) break
+    }
+    if (cursor) rest.push({ filter, cursor })
+  }
+  return { chats, rest }
+}
+
+async function fetchOtherChats(client: AtriumClient, rest: ChatSnapshot['rest']): Promise<Chat[]> {
+  const chats: Chat[] = []
+  for (const { filter, cursor } of rest) {
+    let next: string | undefined = cursor
+    while (next) {
+      const result = await client.chats({ filter, cursor: next, limit: CHAT_PAGE })
+      chats.push(...result.chats)
+      next = result.next_cursor === next ? undefined : result.next_cursor
+    }
+  }
+  return chats
+}
+
+function notificationText(message: Message, preview: boolean): string {
+  if (!preview) return 'New message'
+  if (message.text) return message.text
+  if (message.poll) return `Poll: ${message.poll.question}`
+  if (message.location) return 'Shared a location'
+  if (message.attachments[0]?.voice) return 'Voice message'
+  return message.attachments.length > 0 ? 'Sent an attachment' : 'New message'
+}
+
+export function createConnectionActions(set: Set, get: Get): ConnectionActions {
+  function flushEvents(): void {
+    flushScheduled = false
+    if (queue.length === 0) return
+    const batch = queue
+    queue = []
+    queuedIds = new Set()
+    set((s) => applyEvents(s, batch))
+  }
+
+  function enqueue(event: StreamEvent): void {
+    queue.push(event)
+    if (flushScheduled) return
+    flushScheduled = true
+    requestAnimationFrame(flushEvents)
+    setTimeout(flushEvents, 50)
+  }
+
+  async function startSession(client: AtriumClient, token: string): Promise<void> {
+    stream?.close()
+    stream = null
+    initialLoadStarted = false
+    sessionToken = token
+    setClient(client)
+    set((s) => ({ coreStatus: 'ready', epoch: s.epoch + 1, loadError: null }))
+    // Subscribe first, load second: nothing that happens in between can be missed.
+    stream = client.openStream({
+      onEvent: (event) => {
+        if (event.type === 'hello') {
+          if ((event.data as { resync?: boolean }).resync) void get().loadAll()
+          return
+        }
+        get().handleEvent(event)
+      },
+      onStatus: (status) => {
+        set({ streamOpen: status === 'open' })
+        if (status === 'connecting' || initialLoadStarted) return
+        initialLoadStarted = true
+        void get().loadAll()
+      },
+    })
+  }
+
+  function onCoreStatus(status: CoreStatus): void {
+    switch (status.state) {
+      case 'starting':
+        set({ coreStatus: 'connecting' })
+        break
+      case 'restarting':
+        stream?.close()
+        stream = null
+        set({
+          coreStatus: 'restarting',
+          coreAttempt: status.attempt,
+          coreMessage: status.reason,
+          streamOpen: false,
+        })
+        break
+      case 'failed':
+        set({ coreStatus: 'failed', coreMessage: status.message })
+        break
+      case 'ready':
+        if (status.connection.token !== sessionToken) void adopt(status.connection)
+        break
+    }
+  }
+
+  async function adopt(connection: CoreConnection): Promise<void> {
+    await startSession(createHttpClient(connection), connection.token)
+  }
+
+  return {
+    async connect() {
+      const bridge = window.atrium
+      if (!bridge) {
+        // npm run dev:web: a browser tab next to a demo core.
+        const dev = import.meta.env.VITE_ATRIUM_CORE as string | undefined
+        if (dev) await adopt(JSON.parse(dev) as CoreConnection)
+        else set({ coreStatus: 'failed', coreMessage: 'Open Atrium as a desktop app.' })
+        return
+      }
+      bridge.onCoreStatus(onCoreStatus)
+      try {
+        await adopt(await bridge.getConnection())
+      } catch (error) {
+        set({
+          coreStatus: 'failed',
+          coreMessage: error instanceof Error ? error.message : 'Could not start the core',
+        })
+      }
+    },
+
+    async retryCore() {
+      set({ coreStatus: 'connecting', coreMessage: '' })
+      await window.atrium?.restartCore()
+    },
+
+    async loadAll() {
+      const client = getClient()
+      loadsInFlight += 1
+      try {
+        const [
+          networks,
+          accounts,
+          snapshot,
+          contacts,
+          suggestions,
+          health,
+          labels,
+          reminders,
+          scheduled,
+        ] = await Promise.all([
+          client.networks(),
+          client.accounts(),
+          fetchFirstChats(client),
+          client.contacts(),
+          client.suggestions(),
+          client.health(),
+          client.labels(),
+          client.reminders(),
+          client.scheduled(),
+        ])
+        // After a lost connection the list is already on screen: replace it in one go, so
+        // the older chats do not disappear for a moment.
+        let { chats, rest } = snapshot
+        if (get().loaded && rest.length > 0) {
+          chats = [...chats, ...(await fetchOtherChats(client, rest))]
+          rest = []
+        }
+        // The snapshot has no archived chats; keep the ones that were opened.
+        flushEvents() // events seen before the snapshot must not land on top of it
+        const archived = Object.values(get().chats).filter((c) => c.archived)
+        set({
+          networks: indexById(networks),
+          accounts: indexById(accounts),
+          chats: indexById([...archived, ...chats]),
+          contacts: indexById(contacts),
+          suggestions,
+          health,
+          labels: indexById(labels),
+          reminders: indexById(reminders),
+          scheduled: indexById(scheduled),
+          loaded: true,
+          loadError: null,
+        })
+        set((s) => applyEvents(s, duringLoad))
+        const { activeKey, soloKey } = get()
+        const key = activeKey ?? soloKey
+        if (key && !activeKey) get().openConversation(key)
+        else if (key) void get().loadTimeline(key)
+        if (rest.length > 0) {
+          const older = await fetchOtherChats(client, rest)
+          flushEvents()
+          get().adoptChats(older)
+          set((s) => applyEvents(s, duringLoad))
+        }
+      } catch (error) {
+        set({ loadError: error instanceof Error ? error.message : 'Could not load your data' })
+      } finally {
+        loadsInFlight -= 1
+        if (loadsInFlight === 0) duringLoad = []
+      }
+    },
+
+    handleEvent(event: StreamEvent) {
+      const state = get()
+      if (event.type === 'login.updated') {
+        const step = event.data as LoginStep
+        if (state.login.step?.login_id === step.login_id) {
+          set({ login: { ...state.login, step } })
+        }
+        return
+      }
+      if (event.type === 'reminder.fired' && !state.soloKey) {
+        const reminder = event.data as Reminder
+        const text = reminder.note || reminder.text || 'You asked to be reminded'
+        if (!document.hasFocus()) {
+          window.atrium?.notify({
+            title: `Reminder: ${reminder.chat_title ?? 'chat'}`,
+            body: state.prefs.notificationPreview ? text : 'You asked to be reminded',
+            chatId: reminder.chat_id,
+          })
+        }
+        state.showToast(`Reminder: ${reminder.chat_title ?? 'chat'}`, {
+          action: { label: 'Open', run: () => void get().openReminder(reminder) },
+        })
+        if (!isQuiet(state.prefs, Date.now())) playSound(state.prefs.sound)
+      }
+      if (event.type === 'message.upserted' && !state.soloKey) {
+        const message = event.data as Message
+        const known =
+          queuedIds.has(message.id) ||
+          state.messages[message.chat_id]?.some(
+            (m) =>
+              m.id === message.id ||
+              (!!message.client_txn_id && m.client_txn_id === message.client_txn_id),
+          )
+        const chat = state.chats[message.chat_id]
+        if (
+          chat &&
+          shouldNotify({
+            isNew: !known,
+            message,
+            chat,
+            now: Date.now(),
+            windowFocused: document.hasFocus(),
+            enabled: state.prefs.notifications && !isQuiet(state.prefs, Date.now()),
+            labels: state.labels,
+          })
+        ) {
+          const key = conversationKeyOfChat(state, chat.id) ?? ''
+          playSound(state.prefs.chats[key]?.sound ?? state.prefs.sound)
+          window.atrium?.notify({
+            title: chat.title,
+            body: notificationText(message, state.prefs.notificationPreview),
+            chatId: chat.id,
+          })
+        }
+      }
+      if (event.type === 'message.upserted') queuedIds.add((event.data as Message).id)
+      if (loadsInFlight > 0) duringLoad.push(event)
+      enqueue(event)
+      if (event.type === 'typing') {
+        const { chat_id, typing } = event.data as { chat_id: string; typing: boolean }
+        if (typing) {
+          setTimeout(() => {
+            const entry = get().typing[chat_id]
+            if (entry && Date.now() - entry.at >= TYPING_TTL_MS - 100) {
+              set((s) =>
+                applyEvent(s, { seq: 0, type: 'typing', data: { chat_id, typing: false } }),
+              )
+            }
+          }, TYPING_TTL_MS)
+        }
+      }
+    },
+  }
+}

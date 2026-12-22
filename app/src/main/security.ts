@@ -1,0 +1,64 @@
+import { session, shell, type WebContents } from 'electron'
+import { buildCsp } from '../shared/csp'
+import { isTrustedPage } from './util/urls'
+
+const EXTERNAL_PROTOCOLS = new Set(['http:', 'https:', 'mailto:'])
+
+export function openExternalSafely(url: string): void {
+  try {
+    if (EXTERNAL_PROTOCOLS.has(new URL(url).protocol)) void shell.openExternal(url)
+  } catch {
+    // Ignore malformed URLs.
+  }
+}
+
+/**
+ * Blocks navigation away from the app and sends window.open targets to the browser. The app's own
+ * pages stay allowed: a reload is a navigation to the same page, and blocking it half way would
+ * cancel the load in flight and leave the window blank.
+ */
+export function lockDownNavigation(contents: WebContents, ownOrigins: string[]): void {
+  contents.setWindowOpenHandler(({ url }) => {
+    openExternalSafely(url)
+    return { action: 'deny' }
+  })
+  contents.on('will-navigate', (event, url) => {
+    if (isTrustedPage(url, ownOrigins)) return
+    event.preventDefault()
+    openExternalSafely(url)
+  })
+  contents.on('will-attach-webview', (event) => event.preventDefault())
+}
+
+/**
+ * Default session: everything is denied except the microphone for the app's own pages (voice
+ * messages). In dev, Vite serves the page, so add the CSP here.
+ */
+export function hardenDefaultSession(dev: boolean, ownOrigins: string[]): void {
+  const ses = session.defaultSession
+  const own = (url: string): boolean => isTrustedPage(url, ownOrigins)
+  // Audio only: a request that also asks for the camera is refused.
+  const audioOnly = (types: readonly string[] | undefined): boolean =>
+    !types || types.every((type) => type === 'audio')
+  ses.setPermissionRequestHandler((_wc, permission, callback, details) => {
+    const types = (details as { mediaTypes?: string[] }).mediaTypes
+    callback(permission === 'media' && own(details.requestingUrl) && audioOnly(types))
+  })
+  ses.setPermissionCheckHandler((_wc, permission, origin, details) => {
+    const type = (details as { mediaType?: string }).mediaType
+    return (
+      permission === 'media' &&
+      own(details.requestingUrl || origin) &&
+      (!type || type === 'audio' || type === 'unknown')
+    )
+  })
+  if (!dev) return
+  ses.webRequest.onHeadersReceived((details, callback) => {
+    callback({
+      responseHeaders: {
+        ...details.responseHeaders,
+        'Content-Security-Policy': [buildCsp(true)],
+      },
+    })
+  })
+}

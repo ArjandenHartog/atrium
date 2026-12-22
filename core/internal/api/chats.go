@@ -1,0 +1,411 @@
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"mime"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/IAMichan/atrium/core/internal/media"
+	"github.com/IAMichan/atrium/core/internal/model"
+	"github.com/IAMichan/atrium/core/internal/store"
+)
+
+const (
+	// uploadOverhead is what a multipart body adds to the file itself (boundaries, fields).
+	uploadOverhead = 1 << 20
+	maxChatIDs     = 20
+)
+
+// tooLarge turns a media refusal into the answer for the app: 413 for a file over the cap and
+// 507 when the disk has too little room, each with a message that says what to do.
+func tooLarge(err error, limit int64) error {
+	var r *media.Refusal
+	if errors.As(err, &r) && r.Reason == media.ReasonLowDisk {
+		return &apiError{http.StatusInsufficientStorage, "low_disk", err.Error()}
+	}
+	var msg = "This file is larger than " + media.Human(limit) + "."
+	if errors.As(err, &r) && r.Size > 0 {
+		msg = "This file is " + media.Human(r.Size) + ", and the limit is " + media.Human(limit) + "."
+	}
+	return &apiError{http.StatusRequestEntityTooLarge, "too_large", msg}
+}
+
+func queryInt(r *http.Request, key string) int {
+	n, _ := strconv.Atoi(r.URL.Query().Get(key))
+	return n
+}
+
+func (s *Server) listChats(_ http.ResponseWriter, r *http.Request) (any, error) {
+	q := r.URL.Query()
+	chats, next, err := s.Store.ListChats(r.Context(), store.ChatFilter{
+		Filter: q.Get("filter"), Network: q.Get("network"), Limit: queryInt(r, "limit"), Cursor: q.Get("cursor"),
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]any{"chats": chats}
+	if next != "" {
+		out["next_cursor"] = next
+	}
+	return out, nil
+}
+
+func (s *Server) getChat(_ http.ResponseWriter, r *http.Request) (any, error) {
+	return s.Store.GetChat(r.Context(), r.PathValue("id"))
+}
+
+func (s *Server) patchChat(w http.ResponseWriter, r *http.Request) (any, error) {
+	// Pointers cannot tell "absent" from null, so look at the raw fields:
+	// null clears a value, absent leaves it alone.
+	var raw map[string]json.RawMessage
+	if err := decode(w, r, &raw); err != nil {
+		return nil, err
+	}
+	p, err := parseChatPatch(raw)
+	if err != nil {
+		return nil, err
+	}
+	return s.Store.PatchChat(r.Context(), r.PathValue("id"), p)
+}
+
+// patchChats applies one patch to many chats in one transaction (PATCH /v1/chats). The answer has a
+// result per chat, so a client can roll back exactly the ones that failed. The patch only touches
+// local state; nothing here is sent to a network.
+func (s *Server) patchChats(w http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct {
+		IDs   []string                   `json:"ids"`
+		Patch map[string]json.RawMessage `json:"patch"`
+	}
+	if err := decode(w, r, &in); err != nil {
+		return nil, err
+	}
+	if len(in.IDs) == 0 || len(in.IDs) > 5000 {
+		return nil, badRequest("ids holds between 1 and 5000 chats")
+	}
+	p, err := parseChatPatch(in.Patch)
+	if err != nil {
+		return nil, err
+	}
+	results, err := s.Store.PatchChats(r.Context(), in.IDs, p)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"results": results}, nil
+}
+
+func parseChatPatch(raw map[string]json.RawMessage) (store.ChatPatch, error) {
+	var p store.ChatPatch
+	for key, val := range raw {
+		var err error
+		switch key {
+		case "archived":
+			p.Archived = new(bool)
+			err = json.Unmarshal(val, p.Archived)
+		case "pinned":
+			p.Pinned = new(bool)
+			err = json.Unmarshal(val, p.Pinned)
+		case "low_priority":
+			p.LowPriority = new(bool)
+			err = json.Unmarshal(val, p.LowPriority)
+		case "muted_until":
+			p.MutedUntil = new(int64)
+			err = json.Unmarshal(val, p.MutedUntil)
+		case "snoozed_until":
+			p.SnoozedUntil = new(int64)
+			err = json.Unmarshal(val, p.SnoozedUntil)
+		case "mentions_only":
+			p.MentionsOnly = new(bool)
+			err = json.Unmarshal(val, p.MentionsOnly)
+		case "custom_title":
+			p.CustomTitle = new(string)
+			if err = json.Unmarshal(val, p.CustomTitle); err == nil && utf8.RuneCountInString(*p.CustomTitle) > 100 {
+				return p, badRequest("A name can be at most 100 characters")
+			}
+		default:
+			return p, badRequest("Unknown field " + strconv.Quote(key))
+		}
+		if err != nil {
+			return p, badRequest("Invalid value for " + key)
+		}
+	}
+	return p, nil
+}
+
+// markRead marks a chat as read. With "receipt": false the other side is not
+// told ("read quietly").
+func (s *Server) markRead(w http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct {
+		Receipt *bool `json:"receipt"`
+	}
+	if r.ContentLength != 0 {
+		if err := decode(w, r, &in); err != nil {
+			return nil, err
+		}
+	}
+	chat, err := s.Store.GetChat(r.Context(), r.PathValue("id"))
+	if err != nil {
+		return nil, err
+	}
+	if chat.UnreadCount == 0 {
+		return chat, nil
+	}
+	if in.Receipt == nil || *in.Receipt {
+		if err = s.Backend.MarkRead(r.Context(), chat); err != nil {
+			s.Log.Warn().Err(err).Msg("Could not send read receipt")
+		}
+	}
+	return s.Store.MarkChatRead(r.Context(), chat.ID)
+}
+
+func (s *Server) markUnread(_ http.ResponseWriter, r *http.Request) (any, error) {
+	return s.Store.MarkChatUnread(r.Context(), r.PathValue("id"))
+}
+
+func (s *Server) typing(w http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct {
+		Typing bool `json:"typing"`
+	}
+	if err := decode(w, r, &in); err != nil {
+		return nil, err
+	}
+	chat, err := s.Store.GetChat(r.Context(), r.PathValue("id"))
+	if err != nil {
+		return nil, err
+	}
+	if !chat.Capabilities.Typing {
+		return nil, nil
+	}
+	return nil, s.Backend.Typing(r.Context(), chat, in.Typing)
+}
+
+func (s *Server) listMessages(_ http.ResponseWriter, r *http.Request) (any, error) {
+	ids := strings.FieldsFunc(r.URL.Query().Get("chat_ids"), func(c rune) bool { return c == ',' })
+	if len(ids) == 0 || len(ids) > maxChatIDs {
+		return nil, badRequest("chat_ids must hold 1 to 20 chats")
+	}
+	before, _ := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
+	msgs, more, err := s.Store.ListMessages(r.Context(), ids, before, queryInt(r, "limit"))
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"messages": msgs, "has_more": more}, nil
+}
+
+func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) (any, error) {
+	chat, err := s.Store.GetChat(r.Context(), r.PathValue("id"))
+	if err != nil {
+		return nil, err
+	}
+	if ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); ct == "multipart/form-data" {
+		return s.sendFile(w, r, chat)
+	}
+	var in struct {
+		outgoing
+		Text string `json:"text"`
+		// MediaID sends a file that is already stored, with text as caption.
+		MediaID string `json:"media_id"`
+		Sticker bool   `json:"sticker"`
+	}
+	if err = decode(w, r, &in); err != nil {
+		return nil, err
+	}
+	out, err := s.check(r, chat, in.outgoing, in.Text)
+	if err != nil {
+		return nil, err
+	}
+	if in.MediaID != "" {
+		return s.sendStored(r, chat, in.MediaID, in.Sticker, out)
+	}
+	if err = checkText(chat, in.Text); err != nil {
+		return nil, err
+	}
+	return s.Backend.SendText(r.Context(), chat, out)
+}
+
+func (s *Server) checkReply(r *http.Request, chat *model.Chat, replyTo string) error {
+	if replyTo == "" {
+		return nil
+	}
+	target, err := s.Store.GetMessage(r.Context(), replyTo)
+	if err != nil || target.ChatID != chat.ID {
+		return badRequest("You can only reply within the same chat")
+	}
+	return nil
+}
+
+func checkText(chat *model.Chat, text string) error {
+	if strings.TrimSpace(text) == "" {
+		return badRequest("The message is empty")
+	}
+	if limit := chat.Capabilities.MaxTextLength; limit > 0 && utf8.RuneCountInString(text) > limit {
+		return badRequest("The message is too long for this network")
+	}
+	return nil
+}
+
+func (s *Server) sendFile(w http.ResponseWriter, r *http.Request, chat *model.Chat) (any, error) {
+	if !chat.Capabilities.Attachments {
+		return nil, badRequest("This network does not support attachments")
+	}
+	// The cap is the global one, or the network's own when that is lower. A size the client
+	// announces is judged before anything is read, so a huge file never starts to fill the disk.
+	limit := s.Media.FileLimit(chat.Capabilities.MaxFileSize)
+	if err := s.Media.CheckSize(r.ContentLength, limit+uploadOverhead); err != nil {
+		return nil, tooLarge(err, limit)
+	}
+	if err := s.Media.CheckRoom(r.ContentLength); err != nil {
+		return nil, tooLarge(err, limit)
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, limit+uploadOverhead)
+	mr, err := r.MultipartReader()
+	if err != nil {
+		return nil, badRequest("Invalid upload")
+	}
+	fields := map[string]string{}
+	var up *model.Upload
+	defer func() {
+		if up != nil {
+			_ = os.Remove(up.Path)
+		}
+	}()
+	for {
+		part, err := mr.NextPart()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, badRequest("The upload was cut off or is larger than " + media.Human(limit))
+		}
+		if part.FormName() != "file" {
+			val, err := io.ReadAll(io.LimitReader(part, maxJSONBody))
+			if err != nil {
+				return nil, badRequest("Invalid upload")
+			}
+			fields[part.FormName()] = string(val)
+			continue
+		}
+		if up != nil {
+			return nil, badRequest("Send one file per message")
+		}
+		tmp, err := s.Media.TempFile()
+		if err != nil {
+			return nil, err
+		}
+		up = &model.Upload{Path: tmp.Name(), Name: model.CleanFileName(filepath.Base(part.FileName())), Mime: part.Header.Get("Content-Type")}
+		up.Size, err = io.Copy(s.Media.LimitWriter(tmp, limit), part)
+		_ = tmp.Close()
+		if err != nil {
+			var r *media.Refusal
+			if errors.As(err, &r) {
+				return nil, tooLarge(err, limit)
+			}
+			return nil, badRequest("The upload was cut off or is larger than " + media.Human(limit))
+		}
+	}
+	if up == nil {
+		return nil, badRequest("No file in the upload")
+	}
+	in := outgoing{ReplyTo: fields["reply_to"], ThreadRoot: fields["thread_root"], ClientTxnID: fields["client_txn_id"]}
+	if raw := fields["mentions"]; raw != "" && json.Unmarshal([]byte(raw), &in.Mentions) != nil {
+		return nil, badRequest("Invalid mentions")
+	}
+	if raw := fields["waveform"]; raw != "" && (json.Unmarshal([]byte(raw), &up.Waveform) != nil || len(up.Waveform) > 256) {
+		return nil, badRequest("Invalid waveform")
+	}
+	up.Voice, up.Sticker = fields["voice"] == "true", fields["sticker"] == "true"
+	if (up.Voice && !chat.Capabilities.Voice) || (up.Sticker && !chat.Capabilities.Stickers) {
+		return nil, badRequest("This network does not support this kind of file")
+	}
+	up.DurationMS, _ = strconv.Atoi(fields["duration_ms"])
+	up.Width, _ = strconv.Atoi(fields["width"])
+	up.Height, _ = strconv.Atoi(fields["height"])
+	out, err := s.check(r, chat, in, fields["caption"])
+	if err != nil {
+		return nil, err
+	}
+	return s.Backend.SendMedia(r.Context(), chat, *up, out)
+}
+
+func (s *Server) messageAndChat(r *http.Request) (*model.Message, *model.Chat, error) {
+	msg, err := s.Store.GetMessage(r.Context(), r.PathValue("id"))
+	if err != nil {
+		return nil, nil, err
+	}
+	chat, err := s.Store.GetChat(r.Context(), msg.ChatID)
+	return msg, chat, err
+}
+
+func (s *Server) editMessage(w http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct {
+		Text string `json:"text"`
+	}
+	if err := decode(w, r, &in); err != nil {
+		return nil, err
+	}
+	msg, chat, err := s.messageAndChat(r)
+	if err != nil {
+		return nil, err
+	}
+	if !msg.Sender.IsMe || msg.Deleted || !chat.Capabilities.Edit {
+		return nil, badRequest("This message cannot be edited")
+	}
+	if err = checkText(chat, in.Text); err != nil {
+		return nil, err
+	}
+	if err = s.Backend.Edit(r.Context(), chat, msg, in.Text); err != nil {
+		return nil, err
+	}
+	return s.Store.GetMessage(r.Context(), msg.ID)
+}
+
+func (s *Server) deleteMessage(_ http.ResponseWriter, r *http.Request) (any, error) {
+	msg, chat, err := s.messageAndChat(r)
+	if err != nil {
+		return nil, err
+	}
+	if !msg.Sender.IsMe || !chat.Capabilities.Delete {
+		return nil, badRequest("This message cannot be deleted")
+	}
+	if msg.Deleted {
+		return nil, nil
+	}
+	return nil, s.Backend.Delete(r.Context(), chat, msg)
+}
+
+func (s *Server) react(w http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct {
+		Key string `json:"key"`
+	}
+	if err := decode(w, r, &in); err != nil {
+		return nil, err
+	}
+	msg, chat, err := s.messageAndChat(r)
+	if err != nil {
+		return nil, err
+	}
+	if in.Key == "" || len(in.Key) > 64 || msg.Deleted || !chat.Capabilities.React {
+		return nil, badRequest("You cannot react to this message")
+	}
+	if err = s.Backend.React(r.Context(), chat, msg, in.Key); err != nil {
+		return nil, err
+	}
+	return s.Store.GetMessage(r.Context(), msg.ID)
+}
+
+func (s *Server) unreact(_ http.ResponseWriter, r *http.Request) (any, error) {
+	msg, chat, err := s.messageAndChat(r)
+	if err != nil {
+		return nil, err
+	}
+	if err = s.Backend.Unreact(r.Context(), chat, msg, r.PathValue("key")); err != nil {
+		return nil, err
+	}
+	return s.Store.GetMessage(r.Context(), msg.ID)
+}

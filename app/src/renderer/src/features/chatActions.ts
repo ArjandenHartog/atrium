@@ -1,0 +1,152 @@
+import { useEffect, useState } from 'react'
+import { getClient } from '@/api/session'
+import type { Chat } from '@/api/types'
+import { downloadBlob, fileName } from '@/lib/files'
+import type { Conversation } from '@/lib/merge'
+import { networkInfo } from '@/lib/networks'
+import { useStore } from '@/store'
+
+const HOUR = 3_600_000
+
+/** What one conversation can do depends on what its networks allow. */
+export function can(c: Conversation, cap: 'leave' | 'block' | 'report' | 'delete_chat'): boolean {
+  return c.chats.some((chat) => chat.capabilities[cap])
+}
+
+export function openOwnWindow(c: Conversation): void {
+  window.atrium?.openChatWindow(c.key)
+}
+
+export const hasOwnWindow = (): boolean => !!window.atrium?.openChatWindow
+
+/** True once an AI service key is stored, so "Summarize" is only offered when it can work. */
+export function useAiReady(): boolean {
+  const [ready, setReady] = useState(false)
+  useEffect(() => {
+    let live = true
+    void window.atrium?.hasSecret('ai').then(
+      (has) => live && setReady(has),
+      () => undefined,
+    )
+    return () => {
+      live = false
+    }
+  }, [])
+  return ready
+}
+
+export function muteFor(c: Conversation, hours: number | null): void {
+  const until = hours === null ? -1 : Date.now() + hours * HOUR
+  const { patchChats, showToast } = useStore.getState()
+  void patchChats(c.chatIds, { muted_until: until, mentions_only: false })
+  showToast(hours === null ? `${c.title} is muted` : `${c.title} is muted for ${label(hours)}`)
+}
+
+function label(hours: number): string {
+  if (hours < 24) return hours === 1 ? '1 hour' : `${hours} hours`
+  return hours === 24 ? '1 day' : `${hours / 24} days`
+}
+
+export function unmute(c: Conversation): void {
+  void useStore.getState().patchChats(c.chatIds, { muted_until: null, mentions_only: false })
+}
+
+export function onlyMentions(c: Conversation, on: boolean): void {
+  void useStore.getState().patchChats(c.chatIds, { mentions_only: on, muted_until: null })
+}
+
+export const isMentionsOnly = (c: Conversation): boolean =>
+  c.kind !== 'dm' && c.chats.every((chat) => chat.mentions_only)
+
+export function toggleRead(c: Conversation): void {
+  const s = useStore.getState()
+  if (c.unread > 0) s.markConversationRead(c.key)
+  else s.markUnread(c.key)
+}
+
+export function toggleLater(c: Conversation): void {
+  const s = useStore.getState()
+  if (c.snoozedUntil !== null) s.unsnooze(c.key)
+  else s.openDialog({ type: 'snooze', key: c.key })
+}
+
+/** Saves the conversation as a file; a merged conversation gives one file per network. */
+export async function exportConversation(c: Conversation, format: 'txt' | 'json'): Promise<void> {
+  const { networks, showToast } = useStore.getState()
+  try {
+    for (const chat of c.chats) {
+      const blob = await getClient().exportChat(chat.id, format)
+      const suffix = c.chats.length > 1 ? ` ${networkInfo(networks, chat.network).name}` : ''
+      downloadBlob(blob, fileName(`${c.title}${suffix}`, format))
+    }
+    showToast(`Saved ${c.title} as ${format === 'txt' ? 'text' : 'JSON'}`)
+  } catch (error) {
+    showToast(error instanceof Error ? error.message : 'Could not export this chat', {
+      tone: 'error',
+    })
+  }
+}
+
+function eachChat(c: Conversation, cap: keyof Chat['capabilities']): Chat[] {
+  return c.chats.filter((chat) => chat.capabilities[cap])
+}
+
+export function confirmLeave(c: Conversation): void {
+  const { openDialog, removeChat } = useStore.getState()
+  openDialog({
+    type: 'confirm',
+    title: `Leave ${c.title}?`,
+    text: 'You will stop getting messages from this group. You can only come back if someone adds you again.',
+    action: 'Leave group',
+    danger: true,
+    run: async () => {
+      for (const chat of eachChat(c, 'leave'))
+        await removeChat(getClient().leaveChat(chat.id), chat.id, `You left ${c.title}`)
+    },
+  })
+}
+
+export function confirmDelete(c: Conversation): void {
+  const { openDialog, removeChat } = useStore.getState()
+  openDialog({
+    type: 'confirm',
+    title: `Delete ${c.title}?`,
+    text: 'The chat and its messages are removed from Atrium and from the network where it allows.',
+    action: 'Delete chat',
+    danger: true,
+    run: async () => {
+      for (const chat of eachChat(c, 'delete_chat'))
+        await removeChat(getClient().deleteChat(chat.id), chat.id, `Deleted ${c.title}`)
+    },
+  })
+}
+
+export function confirmBlock(c: Conversation, report: boolean): void {
+  const { openDialog, changeChat } = useStore.getState()
+  const chats = eachChat(c, report ? 'report' : 'block')
+  openDialog({
+    type: 'confirm',
+    title: report ? `Report and block ${c.title}?` : `Block ${c.title}?`,
+    text: report
+      ? 'They cannot message you any more, and the network is told you reported them.'
+      : 'They cannot message you any more. You can unblock them later.',
+    action: report ? 'Report and block' : 'Block',
+    danger: true,
+    run: async () => {
+      for (const chat of chats)
+        await changeChat(getClient().block(chat.id, true, report), `Blocked ${c.title}`)
+    },
+  })
+}
+
+export function unblock(c: Conversation): void {
+  const { changeChat } = useStore.getState()
+  for (const chat of c.chats.filter((x) => x.blocked))
+    void changeChat(getClient().block(chat.id, false), `Unblocked ${c.title}`)
+}
+
+export function acceptRequest(c: Conversation): void {
+  const { changeChat } = useStore.getState()
+  for (const chat of c.chats.filter((x) => x.request))
+    void changeChat(getClient().acceptRequest(chat.id), `Accepted ${c.title}`)
+}

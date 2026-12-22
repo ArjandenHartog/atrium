@@ -1,0 +1,126 @@
+// Package syncserver is the Atrium sync server: it stores sealed records for
+// accounts and hands them to their devices. It never holds a key that can
+// open them. One process, one SQLite database in one data directory.
+package syncserver
+
+import (
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/netip"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Sign-up modes. A fresh server is invite-only: it never opens by accident.
+const (
+	SignupInvite = "invite"
+	SignupOpen   = "open"
+	SignupClosed = "closed"
+)
+
+type Config struct {
+	Addr             string
+	DataDir          string
+	Signup           string
+	InviteCode       string
+	QuotaBytes       int64
+	MaxDataBytes     int64 // writes stop at 95% of it (0: default 2 GiB; -1: no limit)
+	TrustedProxies   []netip.Prefix
+	ResetDelay       time.Duration // "start over" without a password or recovery key (default 30 days)
+	ResetDelayProven time.Duration // the same with one of them (default 1 hour)
+	MaxAccounts      int           // most accounts when sign-up is open (default 1000; -1 no limit)
+	SessionTTL       time.Duration // a device not seen for this long is signed out (default 180 days)
+	SnapshotEvery    time.Duration
+	Log              *slog.Logger
+	// TestKDF lets tests use cheap Argon2 parameters on the fake salt path.
+}
+
+// ConfigFromEnv reads the configuration from environment variables:
+//
+//	PORT or ATRIUM_SYNC_ADDR          listen address (default 0.0.0.0:8080)
+//	ATRIUM_SYNC_DATA                  data directory (default ./data)
+//	ATRIUM_SYNC_SIGNUP                invite (default), open or closed
+//	ATRIUM_SYNC_INVITE_CODE           the code that opens sign-up in invite mode
+//	ATRIUM_SYNC_QUOTA_MB              per account (default 50)
+//	ATRIUM_SYNC_MAX_DATA_MB           stop writing near this size of the data directory (default 2048, -1 no limit)
+//	ATRIUM_SYNC_MAX_ACCOUNTS          most accounts when sign-up is open (default 1000, -1 no limit)
+//	ATRIUM_SYNC_TRUSTED_PROXY         comma separated IPs or CIDRs whose X-Forwarded-For is believed
+//	ATRIUM_SYNC_RESET_DAYS            waiting time before "start over" works without a password or recovery key (default 30)
+//	ATRIUM_SYNC_SESSION_DAYS          a device not seen for this long is signed out (default 180)
+//	ATRIUM_SYNC_SNAPSHOT_HOURS        consistent backup copy interval (default 6, 0 is off)
+func ConfigFromEnv(get func(string) string) (Config, error) {
+	c := Config{
+		Addr: "0.0.0.0:8080", DataDir: "data", Signup: SignupInvite, QuotaBytes: 50 << 20,
+		ResetDelay: 30 * 24 * time.Hour, SnapshotEvery: 6 * time.Hour,
+	}
+	if v := get("PORT"); v != "" {
+		if _, err := strconv.Atoi(v); err != nil {
+			return c, fmt.Errorf("PORT is not a number")
+		}
+		c.Addr = "0.0.0.0:" + v
+	}
+	if v := get("ATRIUM_SYNC_ADDR"); v != "" {
+		c.Addr = v
+	}
+	if v := get("ATRIUM_SYNC_DATA"); v != "" {
+		c.DataDir = v
+	}
+	if v := strings.ToLower(get("ATRIUM_SYNC_SIGNUP")); v != "" {
+		if v != SignupInvite && v != SignupOpen && v != SignupClosed {
+			return c, errors.New("ATRIUM_SYNC_SIGNUP must be invite, open or closed")
+		}
+		c.Signup = v
+	}
+	c.InviteCode = get("ATRIUM_SYNC_INVITE_CODE")
+	num := func(name string, dst *int64, mult int64) error {
+		if v := get(name); v != "" {
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil || n < 0 {
+				return fmt.Errorf("%s is not a number", name)
+			}
+			*dst = n * mult
+		}
+		return nil
+	}
+	if err := num("ATRIUM_SYNC_QUOTA_MB", &c.QuotaBytes, 1<<20); err != nil {
+		return c, err
+	}
+	c.MaxDataBytes = 0
+	if v := get("ATRIUM_SYNC_MAX_DATA_MB"); v == "-1" {
+		c.MaxDataBytes = -1
+	} else if err := num("ATRIUM_SYNC_MAX_DATA_MB", &c.MaxDataBytes, 1<<20); err != nil {
+		return c, err
+	}
+	var days, hours, sessDays, maxAcc int64 = 30, 6, 180, 1000
+	if err := num("ATRIUM_SYNC_SESSION_DAYS", &sessDays, 1); err != nil {
+		return c, err
+	}
+	if v := get("ATRIUM_SYNC_MAX_ACCOUNTS"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return c, fmt.Errorf("ATRIUM_SYNC_MAX_ACCOUNTS is not a number")
+		}
+		maxAcc = int64(n)
+	}
+	c.MaxAccounts = int(maxAcc)
+	c.SessionTTL = time.Duration(sessDays) * 24 * time.Hour
+	if err := num("ATRIUM_SYNC_RESET_DAYS", &days, 1); err != nil {
+		return c, err
+	}
+	if err := num("ATRIUM_SYNC_SNAPSHOT_HOURS", &hours, 1); err != nil {
+		return c, err
+	}
+	c.ResetDelay, c.SnapshotEvery = time.Duration(days)*24*time.Hour, time.Duration(hours)*time.Hour
+	for _, p := range strings.FieldsFunc(get("ATRIUM_SYNC_TRUSTED_PROXY"), func(r rune) bool { return r == ',' || r == ' ' }) {
+		if pre, err := netip.ParsePrefix(p); err == nil {
+			c.TrustedProxies = append(c.TrustedProxies, pre)
+		} else if ip, err := netip.ParseAddr(p); err == nil {
+			c.TrustedProxies = append(c.TrustedProxies, netip.PrefixFrom(ip, ip.BitLen()))
+		} else {
+			return c, fmt.Errorf("ATRIUM_SYNC_TRUSTED_PROXY: %q is not an address", p)
+		}
+	}
+	return c, nil
+}

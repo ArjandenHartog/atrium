@@ -1,0 +1,574 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/IAMichan/atrium/core/internal/model"
+	"github.com/IAMichan/atrium/core/internal/networks"
+)
+
+// ChatIDFromRoom derives the API chat ID from an internal room ID.
+func ChatIDFromRoom(roomID string) string {
+	local := strings.TrimPrefix(roomID, "!")
+	if i := strings.IndexByte(local, ':'); i >= 0 {
+		local = local[:i]
+	}
+	return "c" + local
+}
+
+const chatCols = `
+SELECT c.id, c.room_id, c.account_id, c.network, c.kind, c.title, c.avatar, c.other_remote_id,
+	COALESCE(i.contact_id, ''), COALESCE(i.name, ''), COALESCE(i.avatar, ''),
+	c.unread_count, c.mentions, c.last_activity_at, c.archived, c.pinned, c.low_priority,
+	COALESCE(c.muted_until, 0), COALESCE(c.snoozed_until, 0),
+	c.caps, c.custom_title, c.mentions_only, c.request, c.blocked, c.disappearing, c.read_only,
+	(SELECT COALESCE(group_concat(label_id), '') FROM chat_labels WHERE chat_id = c.id),
+	lm.sender_name, lm.is_me, lm.text, lm.ts, lm.kind, lm.attachments, lm.deleted`
+
+const chatJoins = `
+LEFT JOIN identities i ON i.network = c.network AND i.remote_id = c.other_remote_id AND c.kind = 'dm'
+LEFT JOIN messages lm ON lm.id = (
+	SELECT id FROM messages WHERE chat_id = c.id AND kind <> 'system' ORDER BY ts DESC LIMIT 1
+)`
+
+const chatSelect = chatCols + ` FROM chats c ` + chatJoins
+
+func scanChat(sc interface{ Scan(...any) error }) (*model.Chat, error) {
+	var c model.Chat
+	var avatar, contactName, contactAvatar string
+	var archived, pinned, low, mentionsOnly, request, blocked, readOnly int
+	var caps, labels string
+	var lmSender, lmText, lmKind, lmAtt sql.NullString
+	var lmMe, lmDeleted sql.NullInt64
+	var lmTS sql.NullInt64
+	err := sc.Scan(&c.ID, &c.RoomID, &c.AccountID, &c.Network, &c.Kind, &c.Title, &avatar, &c.OtherRemoteID,
+		&c.ContactID, &contactName, &contactAvatar,
+		&c.UnreadCount, &c.Mentions, &c.LastActivityAt, &archived, &pinned, &low,
+		&c.MutedUntil, &c.SnoozedUntil,
+		&caps, &c.CustomTitle, &mentionsOnly, &request, &blocked, &c.Disappearing, &readOnly, &labels,
+		&lmSender, &lmMe, &lmText, &lmTS, &lmKind, &lmAtt, &lmDeleted)
+	if err != nil {
+		return nil, err
+	}
+	c.Archived, c.Pinned, c.LowPriority = archived == 1, pinned == 1, low == 1
+	c.MentionsOnly, c.Request, c.Blocked = mentionsOnly == 1, request == 1, blocked == 1
+	c.ReadOnly = readOnly == 1
+	c.Labels = []string{}
+	if labels != "" {
+		c.Labels = strings.Split(labels, ",")
+	}
+	if c.Kind == "dm" {
+		if contactName != "" && (c.Title == "" || c.Title == c.OtherRemoteID) {
+			c.Title = contactName
+		}
+		if avatar == "" {
+			avatar = contactAvatar
+		}
+	}
+	if c.CustomTitle != "" {
+		c.Title = c.CustomTitle
+	}
+	if c.Title == "" {
+		c.Title = "Unnamed chat"
+	}
+	c.AvatarURL = model.MediaURL(avatar)
+	if caps == "" || json.Unmarshal([]byte(caps), &c.Capabilities) != nil {
+		c.Capabilities = networks.Caps(c.Network, c.Kind)
+	}
+	if lmTS.Valid {
+		text := lmText.String
+		if lmDeleted.Int64 == 1 {
+			text = "Message deleted"
+		} else if text == "" && lmAtt.String != "" && lmAtt.String != "[]" {
+			text = attachmentLabel(lmAtt.String)
+		}
+		c.LastMessage = &model.MessagePreview{SenderName: lmSender.String, IsMe: lmMe.Int64 == 1, Text: text, Timestamp: lmTS.Int64}
+	}
+	return &c, nil
+}
+
+func attachmentLabel(raw string) string {
+	switch {
+	case strings.Contains(raw, `"kind":"image"`):
+		return "Photo"
+	case strings.Contains(raw, `"kind":"video"`):
+		return "Video"
+	case strings.Contains(raw, `"kind":"audio"`):
+		return "Voice message"
+	case strings.Contains(raw, `"kind":"sticker"`):
+		return "Sticker"
+	default:
+		return "Attachment"
+	}
+}
+
+func (s *Store) GetChat(ctx context.Context, id string) (*model.Chat, error) {
+	c, err := scanChat(s.r.QueryRowContext(ctx, chatSelect+` WHERE c.id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return c, err
+}
+
+// getChatW reads through the write connection, so it sees our own writes
+// immediately (WAL readers may lag a commit behind in the same instant).
+func (s *Store) getChatW(ctx context.Context, id string) (*model.Chat, error) {
+	c, err := scanChat(s.w.QueryRowContext(ctx, chatSelect+` WHERE c.id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return c, err
+}
+
+func (s *Store) chatsForContact(ctx context.Context, contactID string) ([]*model.Chat, error) {
+	return s.queryChats(ctx, s.w, chatSelect+` WHERE c.hidden = 0 AND i.contact_id = ?`, contactID)
+}
+
+func (s *Store) queryChats(ctx context.Context, db *sql.DB, q string, args ...any) ([]*model.Chat, error) {
+	rows, err := db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []*model.Chat{}
+	for rows.Next() {
+		c, err := scanChat(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+type ChatFilter struct {
+	Filter  string // inbox, unread, later, archived, all
+	Network string
+	Limit   int
+	Cursor  string
+}
+
+// ListChats returns visible chats, pinned first, then by activity.
+//
+// Paging is by keyset: the cursor holds the position of the last chat
+// returned, so every page costs the same however far in it is, and a chat
+// that moves while the app pages cannot make it skip or repeat another.
+// (A plain number is still read as an offset, for a client that has not
+// reloaded since the update.) The sort and the page limit run on the chats
+// alone, in a subquery; the expensive columns (last message, labels) are
+// only fetched for the rows of the page.
+func (s *Store) ListChats(ctx context.Context, f ChatFilter) ([]*model.Chat, string, error) {
+	if f.Limit <= 0 || f.Limit > 1000 {
+		f.Limit = 200
+	}
+	t := now()
+	where := []string{"c.hidden = 0"}
+	args := []any{}
+	notSnoozed := "(c.snoozed_until IS NULL OR c.snoozed_until <= ?)"
+	switch f.Filter {
+	case "unread":
+		where = append(where, "c.archived = 0", notSnoozed, "c.unread_count > 0")
+		args = append(args, t)
+	case "later":
+		where = append(where, "c.snoozed_until > ?")
+		args = append(args, t)
+	case "archived":
+		where = append(where, "c.archived = 1")
+	case "all":
+	default:
+		where = append(where, "c.archived = 0", notSnoozed)
+		args = append(args, t)
+	}
+	if f.Network != "" {
+		where = append(where, "c.network = ?")
+		args = append(args, f.Network)
+	}
+	offset := 0
+	if after, ok := parseChatCursor(f.Cursor); ok {
+		where = append(where, "(c.pinned, c.last_activity_at, c.id) < (?, ?, ?)")
+		args = append(args, b2i(after.pinned), after.at, after.id)
+	} else {
+		offset, _ = strconv.Atoi(f.Cursor)
+	}
+	q := chatCols + ` FROM (SELECT * FROM chats c WHERE ` + strings.Join(where, " AND ") +
+		` ORDER BY c.pinned DESC, c.last_activity_at DESC, c.id DESC LIMIT ? OFFSET ?) c ` + chatJoins +
+		` ORDER BY c.pinned DESC, c.last_activity_at DESC, c.id DESC`
+	args = append(args, f.Limit+1, offset)
+	chats, err := s.queryChats(ctx, s.r, q, args...)
+	if err != nil {
+		return nil, "", err
+	}
+	next := ""
+	if len(chats) > f.Limit {
+		chats = chats[:f.Limit]
+		last := chats[len(chats)-1]
+		next = fmt.Sprintf("k:%d:%d:%s", b2i(last.Pinned), last.LastActivityAt, last.ID)
+	}
+	return chats, next, nil
+}
+
+type chatCursor struct {
+	pinned bool
+	at     int64
+	id     string
+}
+
+// parseChatCursor reads "k:<pinned>:<activity>:<id>".
+func parseChatCursor(c string) (chatCursor, bool) {
+	rest, ok := strings.CutPrefix(c, "k:")
+	if !ok {
+		return chatCursor{}, false
+	}
+	parts := strings.SplitN(rest, ":", 3)
+	if len(parts) != 3 {
+		return chatCursor{}, false
+	}
+	at, err := strconv.ParseInt(parts[1], 10, 64)
+	if err != nil {
+		return chatCursor{}, false
+	}
+	return chatCursor{pinned: parts[0] == "1", at: at, id: parts[2]}, true
+}
+
+// EnsureChat creates a hidden placeholder chat for a room if needed.
+func (s *Store) EnsureChat(ctx context.Context, roomID string) (string, error) {
+	id := ChatIDFromRoom(roomID)
+	if _, ok := s.chats.Load(roomID); ok {
+		return id, nil
+	}
+	if _, err := s.w.ExecContext(ctx, `INSERT OR IGNORE INTO chats (id, room_id) VALUES (?, ?)`, id, roomID); err != nil {
+		return id, err
+	}
+	s.chats.Store(roomID, struct{}{})
+	return id, nil
+}
+
+// ChatMeta is what the bridge knows about a chat.
+type ChatMeta struct {
+	AccountID     string
+	Network       string
+	Kind          string // dm, group, channel, space
+	Title         string
+	AvatarID      string
+	OtherRemoteID string
+	// Caps is nil when the account is not connected, which keeps the old value.
+	Caps         *model.ChatCapabilities
+	Request      bool
+	Blocked      bool
+	ReadOnly     bool
+	Disappearing int64
+}
+
+// ResolveChat fills a placeholder chat with bridge metadata and makes it
+// visible (spaces stay hidden).
+func (s *Store) ResolveChat(ctx context.Context, roomID string, m ChatMeta) (*model.Chat, error) {
+	id, err := s.EnsureChat(ctx, roomID)
+	if err != nil {
+		return nil, err
+	}
+	caps := ""
+	if m.Caps != nil {
+		raw, _ := json.Marshal(m.Caps)
+		caps = string(raw)
+	}
+	hidden := 0
+	if m.Kind == "space" || m.AccountID == "" {
+		hidden = 1
+	}
+	_, err = s.w.ExecContext(ctx, `
+		UPDATE chats SET account_id = ?, network = ?, kind = ?,
+			title = COALESCE(NULLIF(?, ''), title), avatar = COALESCE(NULLIF(?, ''), avatar),
+			other_remote_id = ?, hidden = ?, request = ?, blocked = ?, disappearing = ?, read_only = ?,
+			caps = COALESCE(NULLIF(?, ''), caps)
+		WHERE id = ?`, m.AccountID, m.Network, m.Kind, m.Title, m.AvatarID, m.OtherRemoteID, hidden,
+		b2i(m.Request), b2i(m.Blocked), m.Disappearing, b2i(m.ReadOnly), caps, id)
+	if err != nil {
+		return nil, err
+	}
+	return s.emitChat(ctx, id)
+}
+
+// SetChatProfile updates title and/or avatar (empty values are ignored).
+func (s *Store) SetChatProfile(ctx context.Context, roomID, title, avatarID string) error {
+	_, err := s.w.ExecContext(ctx, `
+		UPDATE chats SET title = COALESCE(NULLIF(?, ''), title), avatar = COALESCE(NULLIF(?, ''), avatar)
+		WHERE room_id = ?`, title, avatarID, roomID)
+	if err == nil {
+		_, _ = s.emitChat(ctx, ChatIDFromRoom(roomID))
+	}
+	return err
+}
+
+// ClearChatAvatar removes the photo of a chat.
+func (s *Store) ClearChatAvatar(ctx context.Context, roomID string) error {
+	_, err := s.w.ExecContext(ctx, `UPDATE chats SET avatar = '' WHERE room_id = ?`, roomID)
+	if err == nil {
+		_, _ = s.emitChat(ctx, ChatIDFromRoom(roomID))
+	}
+	return err
+}
+
+func (s *Store) emitChat(ctx context.Context, id string) (*model.Chat, error) {
+	c, err := s.getChatW(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if c.AccountID != "" && s.hub != nil {
+		// A burst of messages in one chat updates it over and over: send the latest state.
+		s.hub.PublishLatest("chat.updated", c.ID, c)
+	}
+	return c, nil
+}
+
+// ChatPatch holds user-controlled chat flags. Nil fields are unchanged;
+// for the int fields a pointer to 0 clears the value.
+type ChatPatch struct {
+	Archived     *bool
+	Pinned       *bool
+	LowPriority  *bool
+	MutedUntil   *int64
+	SnoozedUntil *int64
+	CustomTitle  *string
+	MentionsOnly *bool
+}
+
+// sql turns the patch into the SET clauses of an UPDATE and their arguments.
+func (p ChatPatch) sql() (sets []string, args []any) {
+	if p.Archived != nil {
+		sets = append(sets, "archived = ?")
+		args = append(args, b2i(*p.Archived))
+		if *p.Archived {
+			sets = append(sets, "snoozed_until = NULL")
+		}
+	}
+	if p.Pinned != nil {
+		sets = append(sets, "pinned = ?")
+		args = append(args, b2i(*p.Pinned))
+	}
+	if p.LowPriority != nil {
+		sets = append(sets, "low_priority = ?")
+		args = append(args, b2i(*p.LowPriority))
+	}
+	if p.MutedUntil != nil {
+		sets = append(sets, "muted_until = ?")
+		args = append(args, nullInt(*p.MutedUntil))
+	}
+	if p.SnoozedUntil != nil {
+		sets = append(sets, "snoozed_until = ?")
+		args = append(args, nullInt(*p.SnoozedUntil))
+		if *p.SnoozedUntil != 0 {
+			sets = append(sets, "archived = 0")
+		}
+	}
+	if p.CustomTitle != nil {
+		sets = append(sets, "custom_title = ?")
+		args = append(args, *p.CustomTitle)
+	}
+	if p.MentionsOnly != nil {
+		sets = append(sets, "mentions_only = ?")
+		args = append(args, b2i(*p.MentionsOnly))
+	}
+	return sets, args
+}
+
+func (s *Store) PatchChat(ctx context.Context, id string, p ChatPatch) (*model.Chat, error) {
+	sets, args := p.sql()
+	if len(sets) > 0 {
+		args = append(args, id)
+		res, err := s.w.ExecContext(ctx, `UPDATE chats SET `+strings.Join(sets, ", ")+` WHERE id = ?`, args...)
+		if err != nil {
+			return nil, err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return nil, ErrNotFound
+		}
+	}
+	return s.emitChat(ctx, id)
+}
+
+// ChatPatchResult says what happened to one chat of a batch patch.
+type ChatPatchResult struct {
+	ID    string `json:"id"`
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
+}
+
+// patchBatchMax is the most chats one batch patch accepts.
+const patchBatchMax = 5000
+
+// PatchChats applies one patch to many chats in a single transaction and says per chat whether it
+// worked. The new state goes out as chats.updated events of up to 500 chats, not one event per
+// chat.
+func (s *Store) PatchChats(ctx context.Context, ids []string, p ChatPatch) ([]ChatPatchResult, error) {
+	if len(ids) > patchBatchMax {
+		return nil, fmt.Errorf("at most %d chats at once", patchBatchMax)
+	}
+	sets, args := p.sql()
+	results := make([]ChatPatchResult, len(ids))
+	var changed []string
+	tx, err := s.w.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var upd *sql.Stmt
+	if len(sets) > 0 {
+		if upd, err = tx.PrepareContext(ctx, `UPDATE chats SET `+strings.Join(sets, ", ")+` WHERE id = ?`); err != nil {
+			return nil, err
+		}
+		defer func() { _ = upd.Close() }()
+	}
+	for i, id := range ids {
+		results[i] = ChatPatchResult{ID: id, OK: true}
+		if upd == nil {
+			continue
+		}
+		res, err := upd.ExecContext(ctx, append(append([]any(nil), args...), id)...)
+		if err != nil {
+			results[i] = ChatPatchResult{ID: id, Error: "failed"}
+			continue
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			results[i] = ChatPatchResult{ID: id, Error: "not_found"}
+			continue
+		}
+		changed = append(changed, id)
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+	for from := 0; from < len(changed); from += 500 {
+		part := changed[from:min(from+500, len(changed))]
+		chats, err := s.queryChats(ctx, s.w, chatSelect+` WHERE c.id IN (`+placeholders(len(part))+`)`, anySlice(part)...)
+		if err != nil {
+			return results, err
+		}
+		visible := chats[:0]
+		for _, c := range chats {
+			if c.AccountID != "" {
+				visible = append(visible, c)
+			}
+		}
+		if len(visible) > 0 {
+			s.emit("chats.updated", map[string]any{"chats": visible})
+		}
+	}
+	return results, nil
+}
+
+// MarkChatRead clears the unread counter.
+func (s *Store) MarkChatRead(ctx context.Context, id string) (*model.Chat, error) {
+	if _, err := s.w.ExecContext(ctx, `UPDATE chats SET unread_count = 0, mentions = 0 WHERE id = ?`, id); err != nil {
+		return nil, err
+	}
+	return s.emitChat(ctx, id)
+}
+
+// MarkChatUnread flags a chat as unread (at least one unread message).
+func (s *Store) MarkChatUnread(ctx context.Context, id string) (*model.Chat, error) {
+	if _, err := s.w.ExecContext(ctx, `UPDATE chats SET unread_count = MAX(unread_count, 1) WHERE id = ?`, id); err != nil {
+		return nil, err
+	}
+	return s.emitChat(ctx, id)
+}
+
+// ExpireSnoozes un-snoozes chats whose time has come, so they pop back
+// into the inbox, and reports how many changed.
+func (s *Store) ExpireSnoozes(ctx context.Context) (int, error) {
+	rows, err := s.w.QueryContext(ctx, `SELECT id FROM chats WHERE snoozed_until IS NOT NULL AND snoozed_until <= ?`, now())
+	if err != nil {
+		return 0, err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err == nil {
+			ids = append(ids, id)
+		}
+	}
+	_ = rows.Close()
+	for _, id := range ids {
+		if _, err = s.w.ExecContext(ctx, `UPDATE chats SET snoozed_until = NULL, unread_count = MAX(unread_count, 1) WHERE id = ?`, id); err != nil {
+			return 0, err
+		}
+		_, _ = s.emitChat(ctx, id)
+	}
+	return len(ids), nil
+}
+
+// RoomIDForChat maps an API chat ID back to the internal room ID.
+func (s *Store) RoomIDForChat(ctx context.Context, chatID string) (string, error) {
+	var room string
+	err := s.r.QueryRowContext(ctx, `SELECT room_id FROM chats WHERE id = ?`, chatID).Scan(&room)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return room, err
+}
+
+// ChatAccountID is the account a chat belongs to, without loading the chat.
+func (s *Store) ChatAccountID(ctx context.Context, id string) (string, error) {
+	var acc string
+	err := s.r.QueryRowContext(ctx, `SELECT account_id FROM chats WHERE id = ?`, id).Scan(&acc)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return acc, err
+}
+
+// IsMuted reports whether a chat is muted right now.
+func IsMuted(c *model.Chat) bool {
+	return c.MutedUntil == -1 || c.MutedUntil > now()
+}
+
+// DeleteChatByRoom removes a chat and its messages.
+func (s *Store) DeleteChatByRoom(ctx context.Context, roomID string) error {
+	id := ChatIDFromRoom(roomID)
+	res, err := s.w.ExecContext(ctx, `DELETE FROM chats WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	s.chats.Delete(roomID)
+	if n, _ := res.RowsAffected(); n > 0 {
+		s.emit("chat.removed", map[string]string{"id": id})
+	}
+	return nil
+}
+
+// LastMessageID returns the newest message in a chat.
+func (s *Store) LastMessageID(ctx context.Context, chatID string) (string, int64, error) {
+	var id string
+	var ts int64
+	err := s.r.QueryRowContext(ctx, `SELECT id, ts FROM messages WHERE chat_id = ? ORDER BY ts DESC LIMIT 1`, chatID).Scan(&id, &ts)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", 0, ErrNotFound
+	}
+	return id, ts, err
+}
+
+// MessageTS returns the timestamp and chat of a message.
+func (s *Store) MessageTS(ctx context.Context, id string) (string, int64, error) {
+	var chat string
+	var ts int64
+	err := s.w.QueryRowContext(ctx, `SELECT chat_id, ts FROM messages WHERE id = ?`, id).Scan(&chat, &ts)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", 0, ErrNotFound
+	}
+	return chat, ts, err
+}
+
+// ChatIsResolved reports whether a chat has bridge metadata.
+func (s *Store) ChatIsResolved(ctx context.Context, id string) bool {
+	var acc string
+	_ = s.w.QueryRowContext(ctx, `SELECT account_id FROM chats WHERE id = ?`, id).Scan(&acc)
+	return acc != ""
+}
+
+// Emit publishes an event that is not tied to a row (typing, login).
+func (s *Store) Emit(typ string, data any) { s.emit(typ, data) }

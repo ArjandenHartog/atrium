@@ -1,0 +1,9 @@
+# Replace sync.example.org with your domain; its DNS must point at this host.
+# Caddy gets and renews the certificate by itself.
+sync.example.org {
+	# Caddy adds X-Forwarded-For with the address of the client. A long poll takes
+	# up to 25 seconds, well below any timeout here.
+	reverse_proxy atrium-sync:8080 {
+		flush_interval -1
+	}
+}

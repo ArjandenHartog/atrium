@@ -1,0 +1,35 @@
+# Go
+*.exe
+*.test
+*.out
+core/bin/
+core/dist/
+
+# Node
+node_modules/
+app/out/
+app/out-*/
+app/dist/
+app/release/
+
+# Data
+*.db
+*.db-wal
+*.db-shm
+
+# Secrets and env
+.env
+.env.*
+!.env.example
+
+# Test and coverage
+coverage/
+coverage.*
+*.coverprofile
+
+# OS and editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json

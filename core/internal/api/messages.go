@@ -1,0 +1,250 @@
+package api
+
+import (
+	"net/http"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/IAMichan/atrium/core/internal/model"
+)
+
+const maxPollOption = 100
+
+// outgoing is what every way of sending can carry besides its content.
+type outgoing struct {
+	ReplyTo     string          `json:"reply_to"`
+	ThreadRoot  string          `json:"thread_root"`
+	ClientTxnID string          `json:"client_txn_id"`
+	Mentions    []model.Mention `json:"mentions"`
+}
+
+// check validates the references and returns the message to send.
+func (s *Server) check(r *http.Request, chat *model.Chat, in outgoing, text string) (model.Outgoing, error) {
+	out := model.Outgoing{Text: text, ReplyTo: in.ReplyTo, ThreadRoot: in.ThreadRoot, TxnID: in.ClientTxnID, Mentions: in.Mentions}
+	if chat.ReadOnly {
+		return out, badRequest("You cannot write in this chat")
+	}
+	if in.ThreadRoot != "" && !chat.Capabilities.Threads {
+		return out, badRequest("This network has no threads")
+	}
+	for _, ref := range []string{in.ReplyTo, in.ThreadRoot} {
+		if err := s.checkReply(r, chat, ref); err != nil {
+			return out, err
+		}
+	}
+	return out, nil
+}
+
+func (s *Server) chat(r *http.Request) (*model.Chat, error) {
+	return s.Store.GetChat(r.Context(), r.PathValue("id"))
+}
+
+func (s *Server) sendPoll(w http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct {
+		outgoing
+		Question string   `json:"question"`
+		Options  []string `json:"options"`
+		Multiple bool     `json:"multiple"`
+	}
+	if err := decode(w, r, &in); err != nil {
+		return nil, err
+	}
+	chat, err := s.chat(r)
+	if err != nil {
+		return nil, err
+	}
+	if !chat.Capabilities.Polls {
+		return nil, badRequest("This network has no polls")
+	}
+	out, err := s.check(r, chat, in.outgoing, "")
+	if err != nil {
+		return nil, err
+	}
+	poll := model.Poll{Question: strings.TrimSpace(in.Question), MaxChoices: 1}
+	if err = checkText(chat, poll.Question); err != nil {
+		return nil, badRequest("Write a question first")
+	}
+	seen := map[string]bool{}
+	for _, o := range in.Options {
+		o = strings.TrimSpace(o)
+		if o == "" {
+			continue
+		}
+		if seen[o] {
+			return nil, badRequest("Two options are the same")
+		}
+		if utf8.RuneCountInString(o) > maxPollOption {
+			return nil, badRequest("An option can be at most 100 characters")
+		}
+		seen[o] = true
+		poll.Options = append(poll.Options, model.PollOption{Text: o})
+	}
+	limit := chat.Capabilities.PollMaxOptions
+	if limit <= 0 {
+		limit = 12
+	}
+	if len(poll.Options) < 2 || len(poll.Options) > limit {
+		return nil, badRequest("A poll needs at least 2 options, and not more than this network allows")
+	}
+	if in.Multiple || chat.Capabilities.PollMultipleOnly {
+		poll.MaxChoices = len(poll.Options)
+	}
+	return s.Backend.SendPoll(r.Context(), chat, poll, out)
+}
+
+func (s *Server) vote(w http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct {
+		Answers []string `json:"answers"`
+	}
+	if err := decode(w, r, &in); err != nil {
+		return nil, err
+	}
+	msg, chat, err := s.messageAndChat(r)
+	if err != nil {
+		return nil, err
+	}
+	if msg.Poll == nil || msg.Deleted {
+		return nil, badRequest("This is not a poll")
+	}
+	if msg.Poll.Closed {
+		return nil, badRequest("This poll is closed")
+	}
+	if len(in.Answers) > msg.Poll.MaxChoices {
+		return nil, badRequest("You picked too many options")
+	}
+	for _, a := range in.Answers {
+		known := false
+		for _, o := range msg.Poll.Options {
+			known = known || o.ID == a
+		}
+		if !known {
+			return nil, badRequest("This option is not in the poll")
+		}
+	}
+	if err = s.Backend.Vote(r.Context(), chat, msg, in.Answers); err != nil {
+		return nil, err
+	}
+	return s.Store.GetMessage(r.Context(), msg.ID)
+}
+
+func (s *Server) refreshPoll(_ http.ResponseWriter, r *http.Request) (any, error) {
+	msg, chat, err := s.messageAndChat(r)
+	if err != nil {
+		return nil, err
+	}
+	if msg.Poll == nil {
+		return nil, badRequest("This is not a poll")
+	}
+	if err = s.Backend.RefreshPoll(r.Context(), chat, msg); err != nil {
+		return nil, err
+	}
+	return s.Store.GetMessage(r.Context(), msg.ID)
+}
+
+func (s *Server) sendLocation(w http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct {
+		outgoing
+		model.Location
+	}
+	if err := decode(w, r, &in); err != nil {
+		return nil, err
+	}
+	chat, err := s.chat(r)
+	if err != nil {
+		return nil, err
+	}
+	if !chat.Capabilities.Location {
+		return nil, badRequest("You cannot share a location on this network")
+	}
+	if in.Lat < -90 || in.Lat > 90 || in.Lng < -180 || in.Lng > 180 {
+		return nil, badRequest("This is not a place on earth")
+	}
+	out, err := s.check(r, chat, in.outgoing, "")
+	if err != nil {
+		return nil, err
+	}
+	return s.Backend.SendLocation(r.Context(), chat, in.Location, out)
+}
+
+// sendStored sends a file that Atrium already has, such as a sticker.
+func (s *Server) sendStored(r *http.Request, chat *model.Chat, mediaID string, sticker bool, out model.Outgoing) (*model.Message, error) {
+	if !chat.Capabilities.Attachments || (sticker && !chat.Capabilities.Stickers) {
+		return nil, badRequest("This network does not support this kind of file")
+	}
+	return s.Backend.SendMedia(r.Context(), chat, model.Upload{MediaID: mediaID, Sticker: sticker}, out)
+}
+
+// forward sends a copy of a message to another chat, on any network.
+func (s *Server) forward(w http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct {
+		ChatID      string `json:"chat_id"`
+		ClientTxnID string `json:"client_txn_id"`
+	}
+	if err := decode(w, r, &in); err != nil {
+		return nil, err
+	}
+	msg, err := s.Store.GetMessage(r.Context(), r.PathValue("id"))
+	if err != nil {
+		return nil, err
+	}
+	to, err := s.Store.GetChat(r.Context(), in.ChatID)
+	if err != nil {
+		return nil, err
+	}
+	out := model.Outgoing{Text: msg.Text, TxnID: in.ClientTxnID}
+	switch {
+	case msg.Deleted || msg.Poll != nil || msg.Kind == "system" || msg.Kind == "notice":
+		return nil, badRequest("This message cannot be forwarded")
+	case msg.Location != nil:
+		if to.Capabilities.Location {
+			return s.Backend.SendLocation(r.Context(), to, *msg.Location, model.Outgoing{TxnID: in.ClientTxnID})
+		}
+		out.Text = mapLink(msg.Location)
+	case len(msg.Attachments) > 0:
+		if !to.Capabilities.Attachments {
+			return nil, badRequest("This network does not support attachments")
+		}
+		var last *model.Message
+		for i, a := range msg.Attachments {
+			if i > 0 {
+				out.Text, out.TxnID = "", ""
+			}
+			last, err = s.Backend.SendMedia(r.Context(), to, model.Upload{
+				MediaID: a.ID, Name: a.Name, Sticker: a.Kind == "sticker" && to.Capabilities.Stickers,
+				Voice: a.Voice && to.Capabilities.Voice, Waveform: a.Waveform, DurationMS: a.DurationMS, Width: a.Width, Height: a.Height,
+			}, out)
+			if err != nil {
+				return nil, err
+			}
+		}
+		return last, nil
+	}
+	if err = checkText(to, out.Text); err != nil {
+		return nil, err
+	}
+	return s.Backend.SendText(r.Context(), to, out)
+}
+
+func (s *Server) getMessage(_ http.ResponseWriter, r *http.Request) (any, error) {
+	return s.Store.GetMessage(r.Context(), r.PathValue("id"))
+}
+
+func (s *Server) thread(_ http.ResponseWriter, r *http.Request) (any, error) {
+	return s.Store.Thread(r.Context(), r.PathValue("id"))
+}
+
+func (s *Server) edits(_ http.ResponseWriter, r *http.Request) (any, error) {
+	return s.Store.Edits(r.Context(), r.PathValue("id"))
+}
+
+func (s *Server) receipts(_ http.ResponseWriter, r *http.Request) (any, error) {
+	return s.Store.Receipts(r.Context(), r.PathValue("id"))
+}
+
+func (s *Server) bookmarks(_ http.ResponseWriter, r *http.Request) (any, error) {
+	return s.Store.Bookmarks(r.Context())
+}
+
+func (s *Server) bookmark(_ http.ResponseWriter, r *http.Request) (any, error) {
+	return s.Store.SetBookmark(r.Context(), r.PathValue("id"), r.Method == http.MethodPut)
+}

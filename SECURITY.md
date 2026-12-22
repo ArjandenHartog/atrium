@@ -1,0 +1,32 @@
+# Security policy
+
+## Reporting a vulnerability
+
+Please report vulnerabilities privately with [GitHub private vulnerability reporting](https://github.com/IAMichan/atrium/security/advisories/new) (the "Report a vulnerability" button on the Security tab). Do not open a public issue.
+
+Include the affected version, steps to reproduce and the impact. We aim to acknowledge a report within 5 days and to share a fix plan within 30 days. We will credit you in the advisory unless you prefer not to be named.
+
+## Supported versions
+
+Atrium is in early development. Only the latest release and the `main` branch receive security fixes.
+
+| Version | Supported |
+| --- | --- |
+| Latest release | Yes |
+| `main` | Yes |
+| Older releases | No |
+
+## Threat model summary
+
+Atrium runs on your device. It needs no account and no server of ours. The main assets are your chat history and your network sessions.
+
+- **Local API.** The core listens on `127.0.0.1` with a random port. Every request needs a random bearer token, and requests with an unexpected `Origin` are rejected. The token is passed to the app at startup and never written to disk.
+- **Secrets at rest.** Network sessions are stored by the core in its database on your device, which is not encrypted at rest yet (planned, see the [roadmap](ROADMAP.md)). Use full-disk encryption. Optional keys you enter in the app (GIF search, AI) are encrypted with the operating system keychain through Electron safeStorage, and the app refuses to save them when no keychain is available.
+- **Isolated login sessions.** Browser-based logins run in a separate, non-persistent Electron session that is wiped after login.
+- **Process isolation.** The core is a separate process. A crash or compromise of one connector must not take down the app.
+- **No telemetry.** Atrium sends nothing to us. Network traffic goes to the messaging networks you connect, plus the optional services you set up yourself: GIF search, an AI endpoint, and a sync server you choose, which only sees encrypted records ([docs/sync.md](docs/sync.md)).
+- **Supply chain.** Releases are built in CI, ship with `SHA256SUMS` and a build provenance attestation, and dependencies are tracked by Dependabot and CodeQL.
+
+Out of scope: an attacker with full control of your user account or device, and the security of the messaging networks themselves.
+
+See [docs/architecture.md](docs/architecture.md) for details.

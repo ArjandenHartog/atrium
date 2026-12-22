@@ -1,0 +1,338 @@
+// Package api serves Atrium's local HTTP and WebSocket API (docs/api.md).
+package api
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"net"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/rs/zerolog"
+
+	"github.com/IAMichan/atrium/core/internal/events"
+	"github.com/IAMichan/atrium/core/internal/media"
+	"github.com/IAMichan/atrium/core/internal/model"
+	"github.com/IAMichan/atrium/core/internal/store"
+	"github.com/IAMichan/atrium/core/internal/sync"
+	"github.com/IAMichan/atrium/core/internal/version"
+)
+
+// AppOrigin is the origin of the packaged desktop app.
+const AppOrigin = "atrium://app"
+
+const maxJSONBody = 1 << 20
+
+// Backend performs actions that involve a network. It is implemented by the
+// bridge manager and by the demo simulator.
+type Backend interface {
+	Networks() []model.Network
+
+	StartLogin(ctx context.Context, network, flowID string) (*model.LoginStep, error)
+	SubmitLogin(ctx context.Context, loginID string, sub model.LoginSubmit) (*model.LoginStep, error)
+	WaitLogin(ctx context.Context, loginID, stepID string) (*model.LoginStep, error)
+	CancelLogin(loginID string)
+
+	Reconnect(ctx context.Context, accountID string) error
+	Logout(ctx context.Context, accountID string) error
+
+	SendText(ctx context.Context, chat *model.Chat, out model.Outgoing) (*model.Message, error)
+	SendMedia(ctx context.Context, chat *model.Chat, up model.Upload, out model.Outgoing) (*model.Message, error)
+	SendLocation(ctx context.Context, chat *model.Chat, loc model.Location, out model.Outgoing) (*model.Message, error)
+	SendPoll(ctx context.Context, chat *model.Chat, poll model.Poll, out model.Outgoing) (*model.Message, error)
+	Vote(ctx context.Context, chat *model.Chat, msg *model.Message, answers []string) error
+	RefreshPoll(ctx context.Context, chat *model.Chat, msg *model.Message) error
+	Edit(ctx context.Context, chat *model.Chat, msg *model.Message, text string) error
+	Delete(ctx context.Context, chat *model.Chat, msg *model.Message) error
+	React(ctx context.Context, chat *model.Chat, msg *model.Message, key string) error
+	Unreact(ctx context.Context, chat *model.Chat, msg *model.Message, key string) error
+	MarkRead(ctx context.Context, chat *model.Chat) error
+	Typing(ctx context.Context, chat *model.Chat, typing bool) error
+
+	Members(ctx context.Context, chat *model.Chat) ([]model.Person, error)
+	AccountPeople(ctx context.Context, accountID string) ([]model.Person, error)
+	FindPerson(ctx context.Context, accountID, identifier string) (*model.Person, error)
+	StartChat(ctx context.Context, accountID, personID string) (*model.Chat, error)
+
+	GroupSpecs(ctx context.Context, accountID string) ([]model.GroupSpec, error)
+	CreateGroup(ctx context.Context, accountID, groupType, name string, people []string) (*model.Chat, error)
+	RenameChat(ctx context.Context, chat *model.Chat, name string) error
+	// SetChatAvatar sets the group photo to a stored image, or removes it when mediaID is empty.
+	SetChatAvatar(ctx context.Context, chat *model.Chat, mediaID string) error
+	Invite(ctx context.Context, chat *model.Chat, personID string) error
+	RemoveMember(ctx context.Context, chat *model.Chat, personID string) error
+	Leave(ctx context.Context, chat *model.Chat) error
+	AcceptRequest(ctx context.Context, chat *model.Chat) error
+	BlockUser(ctx context.Context, chat *model.Chat, block, report bool) error
+	SetDisappearing(ctx context.Context, chat *model.Chat, seconds int64) error
+	DeleteChat(ctx context.Context, chat *model.Chat) error
+}
+
+// Scheduler sends messages later.
+type Scheduler interface {
+	Wake()
+	SendNow(ctx context.Context, m *model.Scheduled) (*model.Message, error)
+}
+
+// Options configures a Server.
+type Options struct {
+	Log       zerolog.Logger
+	Store     *store.Store
+	Media     *media.Store
+	Hub       *events.Hub
+	Backend   Backend
+	Scheduler Scheduler
+	// Sync is the optional account and sync engine; nil when not available.
+	Sync           *sync.Engine
+	Token          string
+	AllowedOrigins []string
+	Demo           bool
+}
+
+// Server is the local API.
+type Server struct {
+	Options
+	started time.Time
+	tickets ticketBox
+}
+
+// New creates a Server; an empty token is refused so the API can never be
+// served without authentication.
+func New(o Options) (*Server, error) {
+	if len(o.Token) < 16 {
+		return nil, errors.New("api: token is too short")
+	}
+	o.AllowedOrigins = append([]string{AppOrigin}, o.AllowedOrigins...)
+	return &Server{Options: o, started: time.Now()}, nil
+}
+
+type handlerFunc func(w http.ResponseWriter, r *http.Request) (any, error)
+
+// Handler returns the full HTTP handler including authentication.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	route := func(pattern string, fn handlerFunc) {
+		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) { s.respond(w, r, fn) })
+	}
+	route("GET /v1/health", s.health)
+	route("POST /v1/stream/ticket", s.streamTicket)
+	route("GET /v1/networks", s.listNetworks)
+	route("GET /v1/accounts", s.listAccounts)
+	route("POST /v1/accounts/{id}/reconnect", s.reconnect)
+	route("PATCH /v1/accounts/{id}", s.patchAccount)
+	route("DELETE /v1/accounts/{id}", s.deleteAccount)
+	route("GET /v1/accounts/{id}/people", s.accountPeople)
+	route("POST /v1/accounts/{id}/people/find", s.findPerson)
+	route("POST /v1/accounts/{id}/chats", s.startChat)
+	route("POST /v1/logins", s.startLogin)
+	route("POST /v1/logins/{id}/submit", s.submitLogin)
+	route("POST /v1/logins/{id}/wait", s.waitLogin)
+	route("DELETE /v1/logins/{id}", s.cancelLogin)
+	route("GET /v1/chats", s.listChats)
+	route("GET /v1/chats/{id}", s.getChat)
+	route("PATCH /v1/chats/{id}", s.patchChat)
+	route("PATCH /v1/chats", s.patchChats)
+	route("POST /v1/chats/{id}/read", s.markRead)
+	route("POST /v1/chats/{id}/unread", s.markUnread)
+	route("POST /v1/chats/{id}/typing", s.typing)
+	route("POST /v1/chats/{id}/messages", s.sendMessage)
+	route("GET /v1/chats/{id}/members", s.members)
+	route("POST /v1/chats/{id}/members", s.addMember)
+	route("DELETE /v1/chats/{id}/members/{person}", s.removeMember)
+	route("DELETE /v1/chats/{id}", s.deleteChat)
+	route("POST /v1/chats/{id}/rename", s.renameGroup)
+	route("PUT /v1/chats/{id}/avatar", s.setAvatar)
+	route("DELETE /v1/chats/{id}/avatar", s.removeAvatar)
+	route("POST /v1/chats/{id}/leave", s.leave)
+	route("POST /v1/chats/{id}/accept", s.acceptRequest)
+	route("POST /v1/chats/{id}/block", s.block)
+	route("POST /v1/chats/{id}/disappearing", s.disappearing)
+	route("POST /v1/chats/{id}/polls", s.sendPoll)
+	route("POST /v1/chats/{id}/location", s.sendLocation)
+	route("GET /v1/chats/{id}/receipts", s.receipts)
+	route("PUT /v1/chats/{id}/labels", s.setChatLabels)
+	mux.HandleFunc("GET /v1/chats/{id}/export", s.export)
+	route("POST /v1/chats/{id}/scheduled", s.schedule)
+	route("GET /v1/scheduled", s.listScheduled)
+	route("PATCH /v1/scheduled/{id}", s.patchScheduled)
+	route("DELETE /v1/scheduled/{id}", s.deleteScheduled)
+	route("POST /v1/scheduled/{id}/send", s.sendScheduled)
+	route("GET /v1/messages", s.listMessages)
+	route("GET /v1/messages/{id}", s.getMessage)
+	route("PATCH /v1/messages/{id}", s.editMessage)
+	route("GET /v1/messages/{id}/thread", s.thread)
+	route("GET /v1/messages/{id}/edits", s.edits)
+	route("POST /v1/messages/{id}/vote", s.vote)
+	route("POST /v1/messages/{id}/refresh", s.refreshPoll)
+	route("POST /v1/messages/{id}/retry-media", s.retryMedia)
+	route("POST /v1/messages/{id}/forward", s.forward)
+	route("PUT /v1/messages/{id}/bookmark", s.bookmark)
+	route("DELETE /v1/messages/{id}/bookmark", s.bookmark)
+	route("GET /v1/bookmarks", s.bookmarks)
+	route("DELETE /v1/messages/{id}", s.deleteMessage)
+	route("POST /v1/messages/{id}/reactions", s.react)
+	route("DELETE /v1/messages/{id}/reactions/{key}", s.unreact)
+	route("GET /v1/contacts", s.listContacts)
+	route("GET /v1/contacts/{id}", s.getContact)
+	route("POST /v1/contacts/merge", s.mergeContacts)
+	route("POST /v1/contacts/{id}/unmerge", s.unmergeContact)
+	route("GET /v1/contacts/suggestions", s.suggestions)
+	route("POST /v1/contacts/suggestions/{id}/dismiss", s.dismissSuggestion)
+	route("PATCH /v1/contacts/{id}", s.renameContact)
+	route("GET /v1/search", s.search)
+	route("GET /v1/labels", s.listLabels)
+	route("PUT /v1/labels/{id}", s.putLabel)
+	route("DELETE /v1/labels/{id}", s.deleteLabel)
+	route("GET /v1/reminders", s.listReminders)
+	route("PUT /v1/reminders/{id}", s.putReminder)
+	route("DELETE /v1/reminders/{id}", s.deleteReminder)
+	route("GET /v1/accounts/{id}/groups", s.groupSpecs)
+	route("POST /v1/accounts/{id}/groups", s.createGroup)
+	route("GET /v1/storage", s.storage)
+	route("POST /v1/storage/clean", s.cleanStorage)
+	s.syncRoutes(route)
+	mux.HandleFunc("GET /v1/media/{id}", s.serveMedia)
+	mux.HandleFunc("GET /v1/stream", s.stream)
+	return s.guard(mux)
+}
+
+// guard enforces the three access rules: loopback Host (against DNS
+// rebinding), a known Origin when there is one, and the bearer token.
+func (s *Server) guard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host := r.Host
+		if h, _, err := net.SplitHostPort(host); err == nil {
+			host = h
+		}
+		if host != "127.0.0.1" && host != "localhost" && host != "::1" && host != "[::1]" {
+			writeError(w, http.StatusForbidden, "forbidden", "Unexpected Host header")
+			return
+		}
+		if origin := r.Header.Get("Origin"); origin != "" {
+			if !slices.Contains(s.AllowedOrigins, origin) {
+				writeError(w, http.StatusForbidden, "forbidden_origin", "This origin may not use the Atrium API")
+				return
+			}
+			h := w.Header()
+			h.Set("Access-Control-Allow-Origin", origin)
+			h.Add("Vary", "Origin")
+			if r.Method == http.MethodOptions {
+				h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE")
+				h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+				h.Set("Access-Control-Max-Age", "600")
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+		}
+		if !s.authorized(r) {
+			writeError(w, http.StatusUnauthorized, "unauthorized", "Missing or wrong token")
+			return
+		}
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) authorized(r *http.Request) bool {
+	if token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
+		return subtle.ConstantTimeCompare([]byte(token), []byte(s.Token)) == 1
+	}
+	// Browsers cannot set headers on <img> and WebSocket requests.
+	if r.Method != http.MethodGet {
+		return false
+	}
+	switch {
+	case r.URL.Path == "/v1/stream":
+		// A single-use ticket, never the API token itself.
+		return s.tickets.take(r.URL.Query().Get("ticket"), time.Now())
+	case strings.HasPrefix(r.URL.Path, "/v1/media/"):
+		// Only the media token: the API token in a media URL is refused.
+		return tokensEqual(r.URL.Query().Get("token"), MediaToken(s.Token))
+	}
+	return false
+}
+
+type apiError struct {
+	status  int
+	code    string
+	message string
+}
+
+func (e *apiError) Error() string { return e.message }
+
+func badRequest(msg string) error { return &apiError{http.StatusBadRequest, "bad_request", msg} }
+
+func (s *Server) respond(w http.ResponseWriter, r *http.Request, fn handlerFunc) {
+	out, err := fn(w, r)
+	if err != nil {
+		var ae *apiError
+		switch {
+		case errors.As(err, &ae):
+			writeError(w, ae.status, ae.code, ae.message)
+		case errors.Is(err, store.ErrNotFound):
+			writeError(w, http.StatusNotFound, "not_found", "Not found")
+		case errors.Is(err, store.ErrBusy):
+			writeError(w, http.StatusConflict, "busy", "That is being sent right now")
+		case errors.Is(err, context.Canceled):
+		default:
+			s.Log.Warn().Err(err).Str("method", r.Method).Str("route", r.Pattern).Msg("Request failed")
+			writeError(w, http.StatusUnprocessableEntity, "failed", sentence(err.Error()))
+		}
+		return
+	}
+	if out == nil {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// sentence turns an error into text for people: Go errors start lower-case.
+func sentence(msg string) string {
+	r, size := utf8.DecodeRuneInString(msg)
+	return string(unicode.ToUpper(r)) + msg[size:]
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, code, msg string) {
+	writeJSON(w, status, map[string]any{"error": map[string]string{"code": code, "message": msg}})
+}
+
+func decode(w http.ResponseWriter, r *http.Request, v any) error {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(v); err != nil {
+		return badRequest("Invalid JSON body")
+	}
+	return nil
+}
+
+func (s *Server) health(_ http.ResponseWriter, r *http.Request) (any, error) {
+	accs, err := s.Store.ListAccounts(r.Context())
+	if err != nil {
+		return nil, err
+	}
+	healthy := 0
+	for _, a := range accs {
+		if a.State == model.StateConnected || a.State == model.StateBackfilling {
+			healthy++
+		}
+	}
+	return map[string]any{
+		"version":   version.Version,
+		"uptime_ms": time.Since(s.started).Milliseconds(),
+		"demo":      s.Demo,
+		"accounts":  map[string]int{"total": len(accs), "healthy": healthy},
+	}, nil
+}

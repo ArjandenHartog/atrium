@@ -1,0 +1,533 @@
+/** Types of the Atrium core API (see docs/api.md). Times are Unix milliseconds. */
+
+export type NetworkID =
+  | 'whatsapp'
+  | 'telegram'
+  | 'signal'
+  | 'instagram'
+  | 'messenger'
+  | 'linkedin'
+  | 'slack'
+  | 'discord'
+  | 'gmessages'
+  | 'twitter'
+  | 'bluesky'
+  | (string & {})
+
+export interface LoginFlowInfo {
+  id: string
+  name: string
+  description: string
+}
+
+export interface Network {
+  id: NetworkID
+  name: string
+  letter: string
+  color: string
+  status: 'available' | 'planned'
+  login_flows: LoginFlowInfo[]
+}
+
+export type AccountState =
+  | 'connecting'
+  | 'connected'
+  | 'backfilling'
+  | 'transient_disconnect'
+  | 'bad_credentials'
+  | 'logged_out'
+  | 'unknown'
+
+export interface Account {
+  id: string
+  network: NetworkID
+  display_name: string
+  handle: string
+  avatar_url?: string
+  state: AccountState
+  state_message?: string
+  last_event_at?: number
+  /** A name the user gave this account; shown next to the network. */
+  custom_name?: string
+}
+
+export interface Identity {
+  account_id: string
+  network: NetworkID
+  remote_id: string
+  name: string
+  handle?: string
+  avatar_url?: string
+}
+
+export interface Contact {
+  id: string
+  display_name: string
+  avatar_url?: string
+  identities: Identity[]
+}
+
+export interface MergeSuggestion {
+  id: string
+  contact_ids: [string, string]
+  reason: string
+}
+
+export interface ChatCapabilities {
+  reply: boolean
+  edit: boolean
+  delete: boolean
+  react: boolean
+  typing: boolean
+  read_receipts: boolean
+  attachments: boolean
+  max_text_length?: number
+  voice: boolean
+  stickers: boolean
+  location: boolean
+  threads: boolean
+  polls: boolean
+  poll_max_options?: number
+  /** The network cannot limit voters to one answer. */
+  poll_multiple_only?: boolean
+  rename: boolean
+  invite: boolean
+  remove_members: boolean
+  leave: boolean
+  block: boolean
+  report: boolean
+  delete_chat: boolean
+  /** The group photo can be set and removed. */
+  set_avatar?: boolean
+  /** Timers the network accepts, in seconds. */
+  disappearing?: number[]
+}
+
+export interface MessagePreview {
+  sender_name: string
+  is_me: boolean
+  text: string
+  timestamp: number
+}
+
+export type ChatKind = 'dm' | 'group' | 'channel'
+
+export interface Chat {
+  id: string
+  account_id: string
+  network: NetworkID
+  kind: ChatKind
+  title: string
+  avatar_url?: string
+  contact_id?: string
+  unread_count: number
+  mentions: number
+  last_message?: MessagePreview
+  last_activity_at: number
+  archived: boolean
+  pinned: boolean
+  /** -1 means muted forever. */
+  muted_until?: number | null
+  snoozed_until?: number | null
+  capabilities: ChatCapabilities
+  low_priority: boolean
+  /** A name only this user sees; `title` already includes it. */
+  custom_title?: string
+  mentions_only: boolean
+  /** A stranger the user has not accepted yet. */
+  request: boolean
+  blocked: boolean
+  /** The user may not write here (channel, announcement group). */
+  read_only?: boolean
+  /** How long messages stay, in seconds; 0 is forever. */
+  disappearing: number
+  labels: string[]
+}
+
+export interface Attachment {
+  id: string
+  kind: 'image' | 'video' | 'audio' | 'file' | 'sticker'
+  mime: string
+  name: string
+  size?: number
+  width?: number
+  height?: number
+  duration_ms?: number
+  voice?: boolean
+  /** Loudness per bar, 0 to 1024. */
+  waveform?: number[]
+  /** Relative ("/v1/media/<id>"); resolve with the client's `mediaUrl`. */
+  url: string
+  /** Set when a received file was not downloaded: too large, or too little free disk space. */
+  state?: 'too_large' | 'low_disk'
+  /** Asks the core to fetch a `low_disk` file again. */
+  retry_ref?: string
+}
+
+export interface LinkPreview {
+  url: string
+  title?: string
+  description?: string
+  site_name?: string
+  image_url?: string
+  width?: number
+  height?: number
+}
+
+export interface GeoLocation {
+  lat: number
+  lng: number
+  name?: string
+}
+
+export interface PollOption {
+  id: string
+  text: string
+  votes: number
+  me: boolean
+  voters: string[]
+}
+
+export interface Poll {
+  question: string
+  options: PollOption[]
+  max_choices: number
+  total_voters: number
+  closed: boolean
+}
+
+export interface Edit {
+  text: string
+  replaced_at: number
+}
+
+export interface Receipt {
+  chat_id: string
+  person_id: string
+  name: string
+  avatar_url?: string
+  read_up_to: number
+}
+
+export interface LabelHours {
+  /** 0 is Sunday. */
+  days: number[]
+  from: string
+  to: string
+}
+
+export interface Label {
+  id: string
+  name: string
+  color: string
+  icon: string
+  position: number
+  hide_from_inbox: boolean
+  hours?: LabelHours
+  snoozed_until?: number
+}
+
+export interface Reminder {
+  id: string
+  chat_id: string
+  message_id?: string
+  note?: string
+  at: number
+  if_no_reply: boolean
+  created_at: number
+  chat_title?: string
+  text?: string
+}
+
+export interface Scheduled {
+  id: string
+  chat_id: string
+  text: string
+  reply_to?: string
+  thread_root?: string
+  mentions?: Mention[]
+  send_at: number
+  cancel_on_reply: boolean
+  created_at: number
+  error?: string
+}
+
+export interface Person {
+  id: string
+  name: string
+  handle?: string
+  avatar_url?: string
+  contact_id?: string
+  chat_id?: string
+  admin?: boolean
+  is_me?: boolean
+}
+
+export interface GroupSpec {
+  type: string
+  name_needed: boolean
+  name_used: boolean
+  avatar_used?: boolean
+  min_people: number
+  max_people?: number
+}
+
+export interface Mention {
+  person_id: string
+  name: string
+}
+
+export interface Storage {
+  media_bytes: number
+  unused_bytes: number
+}
+
+export interface Reaction {
+  key: string
+  count: number
+  me: boolean
+  senders: string[]
+}
+
+export type MessageStatus = 'pending' | 'sent' | 'delivered' | 'read' | 'failed'
+
+export interface ContactPhone {
+  number: string
+  label?: string
+  digits?: string
+}
+
+export interface ContactCard {
+  name: string
+  org?: string
+  phones: ContactPhone[]
+  emails?: string[]
+}
+
+export interface Message {
+  id: string
+  chat_id: string
+  account_id: string
+  network: NetworkID
+  sender: { id: string; name: string; is_me: boolean; avatar_url?: string }
+  timestamp: number
+  kind: 'text' | 'media' | 'poll' | 'location' | 'contact' | 'notice' | 'system'
+  text: string
+  html?: string
+  attachments: Attachment[]
+  reply_to?: { id: string; sender_name: string; text: string }
+  reactions: Reaction[]
+  edited_at?: number
+  deleted?: boolean
+  status: MessageStatus
+  error?: string
+  client_txn_id?: string
+  poll?: Poll
+  location?: GeoLocation
+  previews?: LinkPreview[]
+  forwarded?: { from?: string }
+  contacts?: ContactCard[]
+  thread_root?: string
+  thread_count?: number
+  bookmarked_at?: number
+  chat_title?: string
+}
+
+export type LoginStepType = 'user_input' | 'cookies' | 'display_and_wait' | 'webauthn' | 'complete'
+
+export type LoginFieldType =
+  | 'username'
+  | 'password'
+  | 'phone_number'
+  | 'email'
+  | '2fa_code'
+  | 'token'
+  | 'url'
+  | 'domain'
+  | 'select'
+  | 'captcha_code'
+
+export interface LoginField {
+  id: string
+  type: LoginFieldType
+  name: string
+  description?: string
+  placeholder?: string
+  default_value?: string
+  optional?: boolean
+  pattern?: string
+  options?: { value: string; label: string }[]
+}
+
+export interface CookieSourceSpec {
+  type: 'cookie' | 'local_storage' | 'request_header' | 'request_body' | 'redirect_url' | 'special'
+  name: string
+  cookie_domain?: string
+  request_url_regex?: string
+}
+
+export interface LoginStep {
+  login_id: string
+  type: LoginStepType
+  step_id: string
+  instructions: string
+  display?: {
+    type: 'qr' | 'emoji' | 'code' | 'nothing'
+    data?: string
+    image_url?: string
+    can_cancel?: boolean
+  }
+  fields?: LoginField[]
+  cookies?: {
+    url: string
+    user_agent?: string
+    wait_for_url_pattern?: string
+    extract_js?: string
+    fields: { id: string; required: boolean; sources: CookieSourceSpec[] }[]
+  }
+  webauthn?: { url?: string; public_key: unknown }
+  complete?: { account_id: string }
+  /** Set when the network rejected the previous answer; the step can be retried. */
+  error?: string
+  /** A page the user needs for this step. */
+  help_url?: string
+}
+
+export interface StreamEvent {
+  seq: number
+  type: string
+  data: unknown
+}
+
+export interface Health {
+  version: string
+  uptime_ms: number
+  demo: boolean
+  accounts: { total: number; healthy: number }
+}
+
+export type ChatFilter = 'inbox' | 'unread' | 'later' | 'archived' | 'all'
+
+export interface ChatPatch {
+  archived?: boolean
+  pinned?: boolean
+  muted_until?: number | null
+  snoozed_until?: number | null
+  low_priority?: boolean
+  mentions_only?: boolean
+  custom_title?: string
+}
+
+/** What every kind of outgoing message can carry. */
+export interface Outgoing {
+  client_txn_id: string
+  reply_to?: string
+  thread_root?: string
+  mentions?: Mention[]
+}
+
+export interface SendMessageBody extends Outgoing {
+  text?: string
+  /** A file the core already has, such as a sticker someone sent before. */
+  media_id?: string
+  sticker?: boolean
+}
+
+export interface FileOptions {
+  voice?: boolean
+  sticker?: boolean
+  duration_ms?: number
+  waveform?: number[]
+  width?: number
+  height?: number
+}
+
+export interface SearchResult {
+  chats: Chat[]
+  contacts: Contact[]
+  messages: (Message & { chat_title: string })[]
+}
+
+// --- Account and sync -------------------------------------------------------------
+
+export type SyncState =
+  'signed_out' | 'syncing' | 'up_to_date' | 'offline' | 'error' | 'needs_login' | 'needs_key'
+
+/** A network account of the sync account, and the computers it is connected on. */
+export interface SyncNetwork {
+  key: string
+  network: NetworkID
+  name: string
+  handle?: string
+  /** Names of the computers it is connected on. */
+  devices: string[]
+  here: boolean
+  account_id?: string
+}
+
+export interface SyncStatus {
+  signed_in: boolean
+  server?: string
+  user?: string
+  device_id?: string
+  device_name?: string
+  state: SyncState
+  error?: string
+  last_sync?: number
+  pending: number
+  waiting: number
+  unreadable?: number
+  server_restored_at?: number
+  recovery_confirmed: boolean
+  reset_cancelled_at?: number
+  /** When a start over that someone asked for takes effect; 0 or absent when none is pending. */
+  reset_pending_until?: number
+  /** A computer was signed out without replacing the key: the password is needed once. */
+  rekey_advised?: boolean
+  /** False until the first round after signing in has finished. */
+  networks_known?: boolean
+  warning?: SyncWarning
+  used_bytes?: number
+  quota_bytes?: number
+  device_settings: boolean
+  connect_skipped: boolean
+  connect_here: SyncNetwork[]
+  networks: SyncNetwork[]
+}
+
+/** Something about the server the person must know about until they accept it. */
+export interface SyncWarning {
+  kind: string
+  message: string
+  at: number
+}
+
+export interface SyncDevice {
+  id: string
+  name: string
+  os?: string
+  created: number
+  last_seen: number
+  current: boolean
+}
+
+export interface SyncApproval {
+  id: string
+  label: string
+  /** The new computer showed its code: it can be typed here. The code is only on that screen. */
+  ready: boolean
+}
+
+export interface SyncPairStatus {
+  state: 'waiting' | 'compare' | 'approved' | 'denied'
+  code?: string
+}
+
+/** What the person typed to sign in or make an account. */
+export interface SyncCredentials {
+  server: string
+  user: string
+  password: string
+  invite?: string
+  device_name?: string
+}

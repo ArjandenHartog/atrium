@@ -1,0 +1,909 @@
+import {
+  Check,
+  ChevronDown,
+  CalendarClock,
+  Image as ImageIcon,
+  MapPin,
+  Mic,
+  Paperclip,
+  Plus,
+  SendHorizontal,
+  Smile,
+  Vote,
+  X,
+} from 'lucide-react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react'
+import { getClient } from '@/api/session'
+import type { Chat, Mention, Message } from '@/api/types'
+import { NetworkBadge, useNetwork } from '@/components/NetworkBadge'
+import { Popover } from '@/components/Popover'
+import { useFileDrop } from '@/hooks/useFileDrop'
+import { loadEmoji, shortcodesFor, type EmojiData } from '@/lib/emoji'
+import { imageSize } from '@/lib/files'
+import { comboOf, keysOf } from '@/lib/hotkeys'
+import { openedByKeyboard } from '@/lib/navIntent'
+import type { Conversation } from '@/lib/merge'
+import { privacyOf } from '@/lib/prefs'
+import { useRecorder, type Recording } from '@/lib/recorder'
+import { useStore } from '@/store'
+import { Floating } from './thread-parts/Floating'
+import { firstName } from './thread-parts/format'
+import { useMembers } from './thread-parts/hooks'
+import {
+  GateBar,
+  micMessage,
+  PendingFiles,
+  PrivateLine,
+  RecordingBar,
+  ScheduledStrip,
+  type PendingFile,
+} from './thread-parts/ComposerParts'
+import { PickerPanel } from './thread-parts/PickerPanel'
+import { SuggestList, type Suggestion } from './thread-parts/SuggestList'
+import {
+  completeShortcode,
+  findTrigger,
+  insertText,
+  MARKERS,
+  toggleMarker,
+} from './thread-parts/typing'
+
+interface Props {
+  conversation: Conversation
+  chat: Chat
+  messages: Message[]
+  canSwitch: boolean
+  onSwitch: (chatId: string) => void
+}
+
+const MAX_HEIGHT = 200
+const TYPING_REPEAT_MS = 4000
+const TYPING_IDLE_MS = 5000
+
+let fileId = 0
+
+// Whether the last thing the user did was press a key: after archiving by keyboard the next
+// conversation must not pull the cursor into its composer.
+let lastWasKeyboard = false
+if (typeof window !== 'undefined') {
+  window.addEventListener('keydown', () => (lastWasKeyboard = true), true)
+  window.addEventListener('pointerdown', () => (lastWasKeyboard = false), true)
+}
+
+/** Sends "typing" at most every few seconds, and an explicit stop when it ends. */
+function useTypingSignal(chat: Chat, allowed: boolean): { note: () => void; stop: () => void } {
+  const current = useRef<{ at: number; timer?: ReturnType<typeof setTimeout> } | null>(null)
+  const { id } = chat
+  const enabled = chat.capabilities.typing && allowed
+
+  const stop = useCallback(() => {
+    if (!current.current) return
+    clearTimeout(current.current.timer)
+    current.current = null
+    useStore.getState().setTyping(id, false)
+  }, [id])
+
+  const note = useCallback(() => {
+    if (!enabled) return
+    const now = Date.now()
+    if (!current.current || now - current.current.at > TYPING_REPEAT_MS) {
+      clearTimeout(current.current?.timer)
+      current.current = { at: now }
+      useStore.getState().setTyping(id, true)
+    }
+    clearTimeout(current.current.timer)
+    current.current.timer = setTimeout(stop, TYPING_IDLE_MS)
+  }, [id, enabled, stop])
+
+  useEffect(() => stop, [stop])
+  return { note, stop }
+}
+
+/** Decides whether there is a composer at all; the actual one lives in `Writer`. */
+export function Composer(props: Props) {
+  const { chat, conversation } = props
+  const network = useNetwork(chat.network)
+  const account = useStore((s) => s.accounts[chat.account_id])
+  const { changeChat, removeChat, openSettings, archive } = useStore.getState()
+
+  if (chat.request) {
+    const decline = (): void => {
+      if (chat.capabilities.delete_chat) {
+        void removeChat(getClient().deleteChat(chat.id), chat.id, 'Request declined')
+      } else if (chat.capabilities.block) {
+        void changeChat(getClient().block(chat.id, true), `${conversation.title} is blocked`)
+      } else {
+        archive(conversation.key)
+      }
+    }
+    const declineLabel = chat.capabilities.delete_chat
+      ? 'Decline'
+      : chat.capabilities.block
+        ? 'Block'
+        : 'Not now'
+    return (
+      <GateBar
+        text={`${conversation.title} is not in your contacts yet. Accept to reply, or ${declineLabel === 'Not now' ? 'archive this chat' : declineLabel.toLowerCase() + ' it'}.`}
+        actions={[
+          {
+            label: 'Accept',
+            primary: true,
+            run: () => void changeChat(getClient().acceptRequest(chat.id), 'Request accepted'),
+          },
+          { label: declineLabel, run: decline },
+        ]}
+      />
+    )
+  }
+  if (chat.read_only) {
+    return <GateBar text="Only admins can send messages here." actions={[]} />
+  }
+  if (chat.blocked) {
+    return (
+      <GateBar
+        text={`You blocked ${conversation.title}. Unblock to write again.`}
+        actions={[
+          {
+            label: 'Unblock',
+            run: () => void changeChat(getClient().block(chat.id, false), 'Unblocked'),
+          },
+        ]}
+      />
+    )
+  }
+  if (!account) {
+    return (
+      <GateBar
+        text={`This chat belongs to an account that was removed from Atrium.`}
+        actions={[]}
+      />
+    )
+  }
+  if (account.state === 'logged_out' || account.state === 'bad_credentials') {
+    return (
+      <GateBar
+        text={`You are signed out of ${network.name}, so you cannot reply here.`}
+        actions={[{ label: 'Sign in again', primary: true, run: () => openSettings('accounts') }]}
+      />
+    )
+  }
+  return <Writer {...props} />
+}
+
+function Writer({ conversation, chat, messages, canSwitch, onSwitch }: Props) {
+  const { key } = conversation
+  const [text, setText] = useState(() => useStore.getState().drafts[key]?.text ?? '')
+  const [caret, setCaret] = useState(0)
+  const [files, setFiles] = useState<PendingFile[]>([])
+  const [mentions, setMentions] = useState<Mention[]>([])
+  const [recording, setRecording] = useState<Recording | null>(null)
+  const [note, setNote] = useState('')
+  const [picker, setPicker] = useState(false)
+  const [pick, setPick] = useState(0)
+  const [dismissed, setDismissed] = useState<string | null>(null)
+  const [emojiData, setEmojiData] = useState<EmojiData | null>(null)
+  const editing = useStore((s) => s.editing)
+  const replyTo = useStore((s) => s.replyTo)
+  const storeDraft = useStore((s) => s.drafts[key]?.text)
+  const snippets = useStore((s) => s.prefs.snippets)
+  const hotkeys = useStore((s) => s.prefs.hotkeys)
+  const incognito = useStore((s) => !privacyOf(s.prefs, key).receipts)
+  const typingAllowed = useStore((s) => privacyOf(s.prefs, key).typing)
+  const root = useRef<HTMLDivElement>(null)
+  const input = useRef<HTMLTextAreaElement>(null)
+  const anyPicker = useRef<HTMLInputElement>(null)
+  const mediaPicker = useRef<HTMLInputElement>(null)
+  const emojiButton = useRef<HTMLButtonElement>(null)
+  const network = useNetwork(chat.network)
+  const typing = useTypingSignal(chat, typingAllowed)
+  const recorder = useRecorder()
+  const {
+    sendText,
+    sendFile,
+    sendSticker,
+    editMessage,
+    setEditing,
+    setReplyTo,
+    setDraft,
+    showToast,
+  } = useStore.getState()
+
+  const caps = chat.capabilities
+  const isGroup = chat.kind !== 'dm'
+  const members = useMembers(chat.id, isGroup && !editing)
+  const maxLength = caps.max_text_length ?? 0
+  const over = maxLength > 0 ? [...text].length - maxLength : 0
+  const hasContent = text.trim() !== '' || files.length > 0
+  const canSend = over <= 0 && hasContent
+  const canRecord =
+    caps.voice && caps.attachments && !editing && typeof MediaRecorder !== 'undefined'
+  const merged = conversation.chats.length > 1 && canSwitch && !editing
+
+  // A reply belongs to the network it quotes.
+  useEffect(() => {
+    if (replyTo && replyTo.chat_id !== chat.id && canSwitch) onSwitch(replyTo.chat_id)
+  }, [replyTo, chat.id, canSwitch, onSwitch])
+
+  useLayoutEffect(() => {
+    const el = input.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${Math.min(MAX_HEIGHT, el.scrollHeight)}px`
+  }, [text])
+
+  // Opening a conversation with the mouse puts the cursor in the field; with the keyboard it does not.
+  useEffect(() => {
+    if (!lastWasKeyboard && !openedByKeyboard()) input.current?.focus({ preventScroll: true })
+  }, [])
+  useEffect(() => {
+    if (replyTo || editing) input.current?.focus({ preventScroll: true })
+  }, [replyTo, editing])
+
+  // Editing borrows the composer; the draft comes back afterwards.
+  const [editingId, setEditingId] = useState<string | null>(null)
+  if ((editing?.id ?? null) !== editingId) {
+    setEditingId(editing?.id ?? null)
+    setText(editing ? editing.text : (useStore.getState().drafts[key]?.text ?? ''))
+  }
+
+  // A message taken back with Undo puts its text in the draft.
+  useEffect(() => {
+    if (storeDraft && !editing)
+      setText((current) => (current === storeDraft ? current : storeDraft))
+  }, [storeDraft, editing])
+
+  const trigger = useMemo(
+    () =>
+      editing
+        ? null
+        : findTrigger(text, caret, {
+            mentions: isGroup && members.length > 0,
+            snippets: snippets.length > 0,
+          }),
+    [text, caret, editing, isGroup, members.length, snippets.length],
+  )
+  const triggerId = trigger ? `${trigger.kind}:${trigger.from}:${trigger.query}` : null
+
+  useEffect(() => {
+    if (trigger?.kind === 'emoji' && !emojiData) {
+      void loadEmoji().then(setEmojiData, () => undefined)
+    }
+  }, [trigger?.kind, emojiData])
+
+  const suggestions = useMemo<(Suggestion & { apply: () => void })[]>(() => {
+    if (!trigger || dismissed === triggerId) return []
+    const q = trigger.query.toLowerCase()
+    const replace = (insert: string, extra?: () => void) => () => {
+      const el = input.current
+      if (!el) return
+      insertText(el, insert, trigger.from, caret)
+      extra?.()
+    }
+    if (trigger.kind === 'snippet') {
+      return snippets
+        .filter((s) => s.name.toLowerCase().includes(q))
+        .sort(
+          (a, b) =>
+            Number(b.name.toLowerCase().startsWith(q)) - Number(a.name.toLowerCase().startsWith(q)),
+        )
+        .slice(0, 8)
+        .map((s) => ({
+          key: s.id,
+          label: `/${s.name}`,
+          hint: s.text.replace(/\s+/g, ' '),
+          apply: replace(s.text),
+        }))
+    }
+    if (trigger.kind === 'mention') {
+      return members
+        .filter(
+          (p) =>
+            !p.is_me &&
+            p.name
+              .toLowerCase()
+              .split(/\s+/)
+              .some((w) => w.startsWith(q)),
+        )
+        .slice(0, 8)
+        .map((p) => ({
+          key: p.id,
+          label: p.name,
+          hint: p.handle,
+          apply: replace(`@${p.name} `, () =>
+            setMentions((list) =>
+              list.some((m) => m.person_id === p.id)
+                ? list
+                : [...list, { person_id: p.id, name: p.name }],
+            ),
+          ),
+        }))
+    }
+    if (!emojiData) return []
+    return shortcodesFor(emojiData, q).map((s) => ({
+      key: s.code,
+      label: (
+        <>
+          <span className="suggest-emoji">{s.emoji}</span> :{s.code}:
+        </>
+      ),
+      apply: replace(`${s.emoji} `),
+    }))
+  }, [trigger, triggerId, dismissed, members, snippets, emojiData, caret])
+
+  const showSuggest = suggestions.length > 0
+  const active = Math.min(pick, Math.max(0, suggestions.length - 1))
+
+  const change = (value: string, at: number): void => {
+    let next = value
+    let position = at
+    if (emojiData) {
+      const done = completeShortcode(emojiData, value, at)
+      if (done) {
+        next = done.text
+        position = done.caret
+        requestAnimationFrame(() => input.current?.setSelectionRange(position, position))
+      }
+    }
+    setText(next)
+    setCaret(position)
+    setPick(0)
+    setNote('')
+    if (editing) return
+    setDraft(key, next)
+    if (next) typing.note()
+    else typing.stop()
+  }
+
+  const addFiles = (list: Iterable<File>): void => {
+    const added = [...list]
+    if (added.length === 0) return
+    if (!caps.attachments) {
+      showToast(`${network.name} does not accept files here`, { tone: 'error' })
+      return
+    }
+    setFiles((current) => [
+      ...current,
+      ...added.map((file) => ({
+        id: ++fileId,
+        file,
+        preview: file.type.startsWith('image/') ? URL.createObjectURL(file) : null,
+      })),
+    ])
+    input.current?.focus()
+  }
+  const dragging = useFileDrop(root, '.thread', addFiles)
+
+  const removeFile = (item: PendingFile): void => {
+    if (item.preview) URL.revokeObjectURL(item.preview)
+    setFiles((current) => current.filter((f) => f.id !== item.id))
+  }
+  const moveFile = (item: PendingFile, delta: -1 | 1): void =>
+    setFiles((current) => {
+      const i = current.findIndex((f) => f.id === item.id)
+      const j = i + delta
+      if (i < 0 || j < 0 || j >= current.length) return current
+      const next = [...current]
+      ;[next[i], next[j]] = [next[j] as PendingFile, next[i] as PendingFile]
+      return next
+    })
+
+  const keptMentions = (): Mention[] => mentions.filter((m) => text.includes(`@${m.name}`))
+
+  const submit = (): void => {
+    if (!canSend) return
+    typing.stop()
+    if (editing) {
+      const next = text.trim()
+      if (next && next !== editing.text) void editMessage(editing, next)
+      else setEditing(null)
+      return
+    }
+    const out = { reply_to: replyTo?.id, mentions: keptMentions() }
+    if (files.length > 0) {
+      const queue = files
+      queue.forEach((item, i) => {
+        if (item.preview) URL.revokeObjectURL(item.preview)
+        void imageSize(item.file).then((size) =>
+          sendFile(chat.id, item.file, i === 0 ? text.trim() : '', i === 0 ? out : {}, size ?? {}),
+        )
+      })
+      setFiles([])
+    } else {
+      void sendText(chat.id, text, out)
+    }
+    setText('')
+    setMentions([])
+    setDraft(key, '')
+    setReplyTo(null)
+  }
+
+  const editLast = (): boolean => {
+    const last = messages.findLast(
+      (m) =>
+        m.sender.is_me && !m.deleted && m.text && m.status !== 'pending' && m.status !== 'failed',
+    )
+    const target = conversation.chats.find((c) => c.id === last?.chat_id)?.capabilities
+    if (!last || !target?.edit) return false
+    setEditing(last)
+    return true
+  }
+
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>): void => {
+    if (event.nativeEvent.isComposing) return
+    const mod = event.ctrlKey || event.metaKey
+    if (showSuggest) {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault()
+        const step = event.key === 'ArrowDown' ? 1 : -1
+        setPick((active + step + suggestions.length) % suggestions.length)
+        return
+      }
+      if (event.key === 'Enter' || event.key === 'Tab') {
+        event.preventDefault()
+        suggestions[active]?.apply()
+        return
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        setDismissed(triggerId)
+        return
+      }
+    }
+    if (mod && !event.altKey) {
+      const marker = MARKERS[event.key.toLowerCase()]
+      const wants =
+        (event.key.toLowerCase() === 'b' || event.key.toLowerCase() === 'i') && !event.shiftKey
+          ? true
+          : event.key.toLowerCase() === 'x' && event.shiftKey
+            ? true
+            : event.key.toLowerCase() === 'e' && !event.shiftKey
+      if (marker && wants) {
+        event.preventDefault()
+        toggleMarker(event.currentTarget, marker)
+        return
+      }
+    }
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault()
+      submit()
+    } else if (event.key === 'ArrowUp' && text === '' && !editing) {
+      if (editLast()) event.preventDefault()
+    } else if (event.key === 'Escape') {
+      event.stopPropagation()
+      if (editing) setEditing(null)
+      else if (replyTo) setReplyTo(null)
+      else event.currentTarget.blur()
+    }
+  }
+
+  const insert = (emoji: string): void => {
+    const el = input.current
+    if (el) insertText(el, emoji)
+  }
+
+  const sendGif = (file: File, size: { width: number; height: number }): void => {
+    setPicker(false)
+    void sendFile(chat.id, file, '', { reply_to: replyTo?.id }, size)
+    setReplyTo(null)
+  }
+
+  // Voice messages
+  const startRecording = async (): Promise<void> => {
+    setNote('')
+    setRecording(null)
+    try {
+      await recorder.start()
+    } catch (error) {
+      setNote(micMessage(error))
+    }
+  }
+  const stopRecording = async (): Promise<void> => {
+    const result = await recorder.stop()
+    if (result) setRecording(result)
+    else setNote('That was too short. Record a little longer and try again.')
+  }
+  const cancelRecording = (): void => {
+    recorder.cancel()
+    setRecording(null)
+    input.current?.focus()
+  }
+  const sendRecording = (): void => {
+    if (!recording) return
+    void sendFile(
+      chat.id,
+      recording.file,
+      '',
+      { reply_to: replyTo?.id },
+      { voice: true, duration_ms: recording.durationMs, waveform: recording.waveform },
+    )
+    setRecording(null)
+    setReplyTo(null)
+  }
+  const voiceMode = recorder.active || recording !== null
+
+  // Shortcuts that belong to writing.
+  const attachKey = keysOf('attach', hotkeys)
+  const voiceKey = keysOf('voice', hotkeys)
+  const toggleVoice = useRef<() => void>(() => undefined)
+  useEffect(() => {
+    toggleVoice.current = () => {
+      if (recorder.active) void stopRecording()
+      else if (!recording) void startRecording()
+    }
+  })
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      const combo = comboOf(event)
+      if (!combo) return
+      if (combo === attachKey && caps.attachments && !editing) {
+        event.preventDefault()
+        anyPicker.current?.click()
+      } else if (combo === voiceKey && canRecord) {
+        event.preventDefault()
+        toggleVoice.current()
+      }
+    }
+    const onAttach = (): void => {
+      if (caps.attachments && !editing) anyPicker.current?.click()
+    }
+    const onVoice = (): void => {
+      if (canRecord) toggleVoice.current()
+    }
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('atrium:attach', onAttach)
+    window.addEventListener('atrium:voice', onVoice)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('atrium:attach', onAttach)
+      window.removeEventListener('atrium:voice', onVoice)
+    }
+  }, [attachKey, voiceKey, caps.attachments, canRecord, editing])
+
+  const quoted = editing ?? replyTo
+  const who = conversation.kind === 'dm' ? firstName(conversation.title) : conversation.title
+  const placeholder =
+    files.length > 0
+      ? 'Add a caption'
+      : merged
+        ? `Message ${who} via ${network.name}`
+        : `Message ${who}`
+
+  return (
+    <div className="composer-wrap" ref={root}>
+      {dragging && <div className="drop-hint">Drop to send via {network.name}</div>}
+      <ScheduledStrip chatIds={conversation.chatIds} />
+      {incognito && <PrivateLine conversationKey={key} />}
+      {note && (
+        <p className="composer-note" role="alert">
+          {note}
+          <button
+            type="button"
+            className="mini-btn"
+            aria-label="Dismiss"
+            onClick={() => setNote('')}
+          >
+            <X size={13} />
+          </button>
+        </p>
+      )}
+      <form
+        className="composer"
+        onSubmit={(e) => {
+          e.preventDefault()
+          submit()
+        }}
+      >
+        {showSuggest && (
+          <SuggestList
+            items={suggestions}
+            index={active}
+            title={
+              trigger?.kind === 'mention'
+                ? 'People to mention'
+                : trigger?.kind === 'snippet'
+                  ? 'Snippets'
+                  : 'Emoji'
+            }
+            onPick={(i) => suggestions[i]?.apply()}
+            onHover={setPick}
+          />
+        )}
+        {quoted && (
+          <div className="composer-context">
+            <span className="truncate">
+              <b>
+                {editing
+                  ? 'Editing'
+                  : `Replying to ${replyTo?.sender.is_me ? 'yourself' : replyTo?.sender.name}`}
+              </b>{' '}
+              {quoted.text || 'Attachment'}
+            </span>
+            <button
+              type="button"
+              className="mini-btn"
+              aria-label="Cancel"
+              onClick={() => (editing ? setEditing(null) : setReplyTo(null))}
+            >
+              <X size={15} />
+            </button>
+          </div>
+        )}
+        {files.length > 0 && <PendingFiles files={files} onRemove={removeFile} onMove={moveFile} />}
+        {voiceMode ? (
+          <RecordingBar
+            live={recorder.active ? { elapsed: recorder.elapsed, levels: recorder.levels } : null}
+            recording={recording}
+            onCancel={cancelRecording}
+            onStop={() => void stopRecording()}
+            onSend={sendRecording}
+          />
+        ) : (
+          <div className="composer-row">
+            {!editing && (
+              <Popover
+                label="Add"
+                side="top"
+                align="start"
+                trigger={(p) => (
+                  <button type="button" className="tool-btn" aria-label="Add" title="Add" {...p}>
+                    <Plus size={18} />
+                  </button>
+                )}
+              >
+                {(close) => (
+                  <PlusMenu
+                    chat={chat}
+                    canSchedule={text.trim() !== ''}
+                    onMedia={() => {
+                      close()
+                      mediaPicker.current?.click()
+                    }}
+                    onFile={() => {
+                      close()
+                      anyPicker.current?.click()
+                    }}
+                    onPoll={() => {
+                      close()
+                      useStore.getState().openDialog({
+                        type: 'poll',
+                        chatId: chat.id,
+                        out: { reply_to: replyTo?.id },
+                      })
+                    }}
+                    onLocation={() => {
+                      close()
+                      useStore.getState().openDialog({ type: 'location', chatId: chat.id })
+                    }}
+                    onSchedule={() => {
+                      close()
+                      schedule()
+                    }}
+                  />
+                )}
+              </Popover>
+            )}
+            <textarea
+              ref={input}
+              rows={1}
+              value={text}
+              placeholder={placeholder}
+              aria-label="Message"
+              aria-autocomplete={showSuggest ? 'list' : undefined}
+              aria-controls={showSuggest ? 'composer-suggest' : undefined}
+              data-composer
+              onChange={(e) => change(e.target.value, e.target.selectionStart)}
+              onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
+              onKeyDown={onKeyDown}
+              onBlur={typing.stop}
+              onPaste={(e) => {
+                if (e.clipboardData.files.length === 0) return
+                e.preventDefault()
+                addFiles(e.clipboardData.files)
+              }}
+            />
+            {over > 0 && <span className="composer-over">{over} too long</span>}
+            <button
+              ref={emojiButton}
+              type="button"
+              className="tool-btn"
+              aria-label="Emoji, GIFs and stickers"
+              title="Emoji"
+              aria-expanded={picker}
+              onClick={() => setPicker((o) => !o)}
+            >
+              <Smile size={18} />
+            </button>
+            {merged && (
+              <Popover
+                label="Send via"
+                side="top"
+                trigger={(p) => (
+                  <button
+                    type="button"
+                    className="via"
+                    aria-label={`Send via ${network.name}, change`}
+                    title={`Sending via ${network.name}`}
+                    {...p}
+                  >
+                    <NetworkBadge id={chat.network} size={16} />
+                    <ChevronDown size={13} aria-hidden="true" />
+                  </button>
+                )}
+              >
+                {(close) =>
+                  conversation.chats.map((c) => (
+                    <ViaItem
+                      key={c.id}
+                      chat={c}
+                      selected={c.id === chat.id}
+                      onPick={() => {
+                        close()
+                        if (replyTo && replyTo.chat_id !== c.id) setReplyTo(null)
+                        onSwitch(c.id)
+                        input.current?.focus()
+                      }}
+                    />
+                  ))
+                }
+              </Popover>
+            )}
+            {!hasContent && canRecord && !editing ? (
+              <button
+                type="button"
+                className="send mic"
+                aria-label="Record a voice message"
+                title="Record a voice message"
+                onClick={() => void startRecording()}
+              >
+                <Mic size={16} />
+              </button>
+            ) : (
+              <button
+                type="submit"
+                className="send"
+                aria-label={editing ? 'Save' : 'Send'}
+                disabled={!canSend}
+              >
+                {editing ? <Check size={16} /> : <SendHorizontal size={16} />}
+              </button>
+            )}
+          </div>
+        )}
+        <input
+          ref={anyPicker}
+          type="file"
+          multiple
+          hidden
+          tabIndex={-1}
+          onChange={(e) => {
+            addFiles(e.target.files ?? [])
+            e.target.value = ''
+          }}
+        />
+        <input
+          ref={mediaPicker}
+          type="file"
+          accept="image/*,video/*"
+          multiple
+          hidden
+          tabIndex={-1}
+          onChange={(e) => {
+            addFiles(e.target.files ?? [])
+            e.target.value = ''
+          }}
+        />
+      </form>
+      {picker && emojiButton.current && (
+        <Floating
+          anchor={{ el: emojiButton.current }}
+          label="Emoji, GIFs and stickers"
+          className="float-picker"
+          side="top"
+          align="end"
+          onClose={() => setPicker(false)}
+        >
+          <PickerPanel
+            chat={chat}
+            onEmoji={(emoji) => {
+              setPicker(false)
+              insert(emoji)
+            }}
+            onGif={sendGif}
+            onSticker={(sticker) => {
+              setPicker(false)
+              void sendSticker(chat.id, sticker)
+            }}
+          />
+        </Floating>
+      )}
+    </div>
+  )
+
+  function schedule(): void {
+    useStore.getState().openDialog({
+      type: 'schedule',
+      chatId: chat.id,
+      text: text.trim(),
+      mentions: keptMentions(),
+      onDone: () => {
+        setText('')
+        setMentions([])
+        setDraft(key, '')
+        setReplyTo(null)
+      },
+    })
+  }
+}
+
+function PlusMenu(props: {
+  chat: Chat
+  canSchedule: boolean
+  onMedia: () => void
+  onFile: () => void
+  onPoll: () => void
+  onLocation: () => void
+  onSchedule: () => void
+}) {
+  const { chat, canSchedule } = props
+  return (
+    <>
+      {chat.capabilities.attachments && (
+        <>
+          <button type="button" className="menu-item" onClick={props.onMedia}>
+            <ImageIcon size={15} /> Photo or video
+          </button>
+          <button type="button" className="menu-item" onClick={props.onFile}>
+            <Paperclip size={15} /> File
+          </button>
+        </>
+      )}
+      {chat.capabilities.polls && (
+        <button type="button" className="menu-item" onClick={props.onPoll}>
+          <Vote size={15} /> Poll
+        </button>
+      )}
+      {chat.capabilities.location && (
+        <button type="button" className="menu-item" onClick={props.onLocation}>
+          <MapPin size={15} /> Location
+        </button>
+      )}
+      <button
+        type="button"
+        className="menu-item"
+        disabled={!canSchedule}
+        onClick={props.onSchedule}
+      >
+        <CalendarClock size={15} /> Send later
+        {!canSchedule && <span className="hint">Write first</span>}
+      </button>
+    </>
+  )
+}
+
+function ViaItem(props: { chat: Chat; selected: boolean; onPick: () => void }) {
+  const { chat, selected, onPick } = props
+  const { name } = useNetwork(chat.network)
+  const account = useStore((s) => s.accounts[chat.account_id])
+  return (
+    <button
+      type="button"
+      className="menu-item"
+      onClick={onPick}
+      aria-current={selected || undefined}
+    >
+      <NetworkBadge id={chat.network} size={16} /> {name}
+      <span className="hint">
+        {selected ? <Check size={14} aria-label="Selected" /> : account?.handle}
+      </span>
+    </button>
+  )
+}
