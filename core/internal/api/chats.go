@@ -477,3 +477,8 @@ func (s *Server) unreact(_ http.ResponseWriter, r *http.Request) (any, error) {
 	}
 	return s.Store.GetMessage(r.Context(), msg.ID)
 }
+
+// refreshStatuses asks for new stories, for a page that shows them.
+func (s *Server) refreshStatuses(_ http.ResponseWriter, r *http.Request) (any, error) {
+	return nil, s.Backend.RefreshStatuses(r.Context())
+}

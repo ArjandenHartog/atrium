@@ -242,6 +242,12 @@ Search reads filters from `q`: `from:sanne`, `in:whatsapp`, `has:photo` (also `v
 | `GET /v1/storage` | `{media_bytes, unused_bytes}`. Unused files are not used by any message or person and are older than an hour. |
 | `POST /v1/storage/clean` | `{freed_bytes}`. Removes the unused files. |
 
+### Status updates
+
+| Route | Answer |
+| --- | --- |
+| `POST /v1/statuses/refresh` | `204`, when new Instagram stories are stored. Does nothing when it was asked less than ten minutes ago. WhatsApp sends its status updates by itself. |
+
 ### Backup
 
 | Route | Body | Answer |

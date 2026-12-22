@@ -305,6 +305,7 @@ func (s *Store) UnusedMedia(ctx context.Context) ([]MediaMeta, error) {
 		`SELECT json_extract(a.value, '$.id') FROM messages, json_each(messages.attachments) a WHERE messages.attachments <> '[]'`,
 		`SELECT replace(json_extract(p.value, '$.image_url'), '/v1/media/', '') FROM messages, json_each(messages.extra, '$.previews') p
 			WHERE messages.extra LIKE '%image_url%'`,
+		`SELECT json_extract(extra, '$.sender_avatar') FROM messages WHERE extra LIKE '%sender_avatar%'`,
 	} {
 		rows, err := s.r.QueryContext(ctx, q)
 		if err != nil {
