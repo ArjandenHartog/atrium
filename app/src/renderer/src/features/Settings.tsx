@@ -130,6 +130,18 @@ const INDEX: SettingEntry[] = [
   { id: 'tray', section: 'system', title: 'Keep running in the tray', words: 'background close' },
   { id: 'login', section: 'system', title: 'Open at login', words: 'startup autostart boot' },
   { id: 'proxy', section: 'system', title: 'Proxy', words: 'network socks vpn' },
+  {
+    id: 'backup',
+    section: 'system',
+    title: 'Make a backup',
+    words: 'save copy encrypted password',
+  },
+  {
+    id: 'restore',
+    section: 'system',
+    title: 'Restore a backup',
+    words: 'import move new computer',
+  },
   { id: 'storage', section: 'system', title: 'Storage', words: 'disk space media clean up' },
   { id: 'export', section: 'system', title: 'Export a chat', words: 'save backup download' },
   { id: 'update', section: 'about', title: 'Check for updates', words: 'version new release' },

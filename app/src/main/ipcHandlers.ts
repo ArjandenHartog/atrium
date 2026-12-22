@@ -10,6 +10,7 @@ import {
 } from 'electron'
 import { IPC, type CoreConnection, type LoginWindowParams } from '../shared/ipc'
 import { aiChat, aiTranscribe } from './ai'
+import { makeBackup, restoreBackup } from './backup'
 import type { CoreSupervisor } from './core'
 import type { DesktopSettingsStore } from './desktop'
 import { downloadGif, searchGifs } from './giphy'
@@ -185,6 +186,12 @@ export function registerIpc(deps: IpcDeps): void {
   handle(IPC.downloadGif, (_event, id: unknown) => downloadGif(secrets, id))
   handle(IPC.saveMedia, (event, files: unknown) =>
     saveMedia(files, readyConnection(core), senderWindow(event)),
+  )
+  handle(IPC.makeBackup, (event, params: unknown) =>
+    makeBackup(params, readyConnection(core), senderWindow(event)),
+  )
+  handle(IPC.restoreBackup, (event, password: unknown) =>
+    restoreBackup(password, readyConnection(core), senderWindow(event), () => core.restart()),
   )
   handle(IPC.checkForUpdate, () => checkForUpdate())
 

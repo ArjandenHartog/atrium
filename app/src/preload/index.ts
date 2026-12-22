@@ -36,6 +36,8 @@ const bridge: AtriumBridge = {
   searchGifs: (query) => ipcRenderer.invoke(IPC.searchGifs, query),
   downloadGif: (id) => ipcRenderer.invoke(IPC.downloadGif, id),
   saveMedia: (files) => ipcRenderer.invoke(IPC.saveMedia, files),
+  makeBackup: (params) => ipcRenderer.invoke(IPC.makeBackup, params),
+  restoreBackup: (password) => ipcRenderer.invoke(IPC.restoreBackup, password),
   checkForUpdate: () => ipcRenderer.invoke(IPC.checkForUpdate),
 }
 

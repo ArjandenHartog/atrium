@@ -25,6 +25,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/IAMichan/atrium/core/internal/api"
+	"github.com/IAMichan/atrium/core/internal/backup"
 	"github.com/IAMichan/atrium/core/internal/bridges"
 	"github.com/IAMichan/atrium/core/internal/demo"
 	"github.com/IAMichan/atrium/core/internal/events"
@@ -107,6 +108,12 @@ func run(o options) error {
 			return err
 		}
 	}
+	// A backup that was checked and accepted takes the place of the data, before anything opens it.
+	if applied, err := backup.ApplyPending(o.dataDir, time.Now()); err != nil {
+		return fmt.Errorf("restore the backup: %w", err)
+	} else if applied {
+		log.Info().Msg("A backup was restored")
+	}
 	hub := events.NewHub()
 	st, err := store.Open(ctx, filepath.Join(o.dataDir, "atrium.db"), hub)
 	if err != nil {
@@ -157,7 +164,7 @@ func run(o options) error {
 		return err
 	}
 	srv, err := api.New(api.Options{
-		Log: log, Store: st, Media: md, Hub: hub, Backend: backend, Scheduler: sched, Sync: syncer, Token: token, Demo: o.demo,
+		Log: log, Store: st, Media: md, Hub: hub, Backend: backend, Scheduler: sched, Sync: syncer, Token: token, Demo: o.demo, DataDir: o.dataDir,
 		AllowedOrigins: strings.FieldsFunc(o.allowOrigins, func(r rune) bool { return r == ',' }),
 	})
 	if err != nil {

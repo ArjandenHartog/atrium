@@ -239,6 +239,16 @@ Search reads filters from `q`: `from:sanne`, `in:whatsapp`, `has:photo` (also `v
 | `GET /v1/storage` | `{media_bytes, unused_bytes}`. Unused files are not used by any message or person and are older than an hour. |
 | `POST /v1/storage/clean` | `{freed_bytes}`. Removes the unused files. |
 
+### Backup
+
+| Route | Body | Answer |
+| --- | --- | --- |
+| `POST /v1/backup` | `{password, media: bool}` | An encrypted copy of the messages, accounts and network sessions (and with `media` the photos and files) as a stream. The password has at least 10 characters. When it fails halfway the connection is cut. |
+| `POST /v1/restore` | The file as the raw body, with the password in the header `X-Backup-Password` (base64 of the UTF-8 text) | `{made_at, version, media}`. Checks the whole file and keeps it ready; it replaces the data the next time the core starts. The replaced data goes to a `before-restore-<time>` folder in the data folder. |
+| `DELETE /v1/restore` | | `204`. Forgets a backup that is ready. |
+
+The file is a gzipped tar, sealed in pieces of 64 KiB with XChaCha20-Poly1305 and a key from Argon2id (`core/internal/backup`). A file that was changed or cut short is refused as a whole. The sync sign-in is not in it.
+
 ## Events
 
 `GET /v1/stream` is a WebSocket (`ws://127.0.0.1:<port>/v1/stream?ticket=<ticket>`, see Access rules). Every change in the store arrives as one text frame:

@@ -102,6 +102,8 @@ type Options struct {
 	Token          string
 	AllowedOrigins []string
 	Demo           bool
+	// DataDir is the folder that backups are made of; empty turns them off.
+	DataDir string
 }
 
 // Server is the local API.
@@ -209,6 +211,9 @@ func (s *Server) Handler() http.Handler {
 	route("POST /v1/accounts/{id}/groups", s.createGroup)
 	route("GET /v1/storage", s.storage)
 	route("POST /v1/storage/clean", s.cleanStorage)
+	mux.HandleFunc("POST /v1/backup", s.makeBackup)
+	route("POST /v1/restore", s.restoreBackup)
+	route("DELETE /v1/restore", s.dropRestore)
 	s.syncRoutes(route)
 	mux.HandleFunc("GET /v1/media/{id}", s.serveMedia)
 	mux.HandleFunc("GET /v1/stream", s.stream)

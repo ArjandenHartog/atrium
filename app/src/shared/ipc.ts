@@ -79,6 +79,17 @@ export interface Gif {
   height: number
 }
 
+export interface BackupParams {
+  password: string
+  /** Photos, videos and files too. */
+  media: boolean
+}
+
+export interface BackupResult {
+  path: string
+  bytes: number
+}
+
 export interface UpdateInfo {
   version: string
   url: string
@@ -116,6 +127,10 @@ export interface AtriumBridge {
   downloadGif(id: string): Promise<ArrayBuffer>
   /** Asks for a folder and saves core media there. Returns how many files were saved, or null when cancelled. */
   saveMedia(files: { url: string; name: string }[]): Promise<number | null>
+  /** Asks where to save an encrypted backup and makes it; null when cancelled. */
+  makeBackup(params: BackupParams): Promise<BackupResult | null>
+  /** Asks for a backup file, checks it and asks to confirm. True when it takes the place of everything. */
+  restoreBackup(password: string): Promise<boolean>
   /** The newest release when it is newer than this one. */
   checkForUpdate(): Promise<UpdateInfo | null>
   onNotificationClick(listener: (chatId: string) => void): () => void
@@ -141,5 +156,7 @@ export const IPC = {
   searchGifs: 'atrium:search-gifs',
   downloadGif: 'atrium:download-gif',
   saveMedia: 'atrium:save-media',
+  makeBackup: 'atrium:make-backup',
+  restoreBackup: 'atrium:restore-backup',
   checkForUpdate: 'atrium:check-for-update',
 } as const

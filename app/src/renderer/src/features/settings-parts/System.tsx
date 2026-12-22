@@ -5,6 +5,7 @@ import type { Chat, Storage } from '@/api/types'
 import { formatFileSize } from '@/lib/time'
 import { useStore } from '@/store'
 import { matches } from '../commands'
+import { BackupGroup } from './Backup'
 import { Group, Problem, Row, Switch, TextSetting, hasBridge } from './kit'
 
 const checkProxy = (v: string): string | null => {
@@ -23,6 +24,7 @@ export function SystemSettings() {
   return (
     <>
       <Desktop />
+      <BackupGroup />
       <StorageGroup />
       <ExportGroup />
     </>
