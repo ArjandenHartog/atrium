@@ -650,6 +650,10 @@ func (mx *localMX) resolveLoop() {
 			mx.resolveMu.Lock()
 			delete(mx.resolving, roomID)
 			mx.resolveMu.Unlock()
+			if ok {
+				// Only now the store knows the network of a new chat, and so which files wait there.
+				mx.later.kick("")
+			}
 		}
 	}
 }
