@@ -37,7 +37,7 @@ describe('groupStatuses', () => {
       NOW,
     )
     expect(groups.map((g) => [g.id, g.firstNew])).toEqual([
-      ['me', -1],
+      ['me:whatsapp', -1],
       ['half', 1],
       ['new', 0],
       ['seen', -1],

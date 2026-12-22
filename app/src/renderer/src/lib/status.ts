@@ -1,4 +1,4 @@
-import type { Chat, Message } from '@/api/types'
+import type { Chat, Message, NetworkID } from '@/api/types'
 
 /** WhatsApp and Instagram show an update for a day. */
 export const STATUS_TTL_MS = 24 * 60 * 60_000
@@ -9,6 +9,7 @@ export interface StatusGroup {
   name: string
   avatarUrl?: string
   isMe: boolean
+  network: NetworkID
   items: Message[]
   latestAt: number
   /** Index of the first update that was not looked at, or -1. */
@@ -29,10 +30,18 @@ export function groupStatuses(
     if (m.deleted || m.kind === 'system' || m.kind === 'notice') continue
     if (now - m.timestamp >= STATUS_TTL_MS) continue
     if (!m.text && m.attachments.length === 0) continue
-    const id = m.sender.is_me ? 'me' : m.sender.id
+    const id = m.sender.is_me ? `me:${m.network}` : m.sender.id
     let group = groups.get(id)
     if (!group) {
-      group = { id, name: '', isMe: m.sender.is_me, items: [], latestAt: 0, firstNew: -1 }
+      group = {
+        id,
+        name: '',
+        isMe: m.sender.is_me,
+        network: m.network,
+        items: [],
+        latestAt: 0,
+        firstNew: -1,
+      }
       groups.set(id, group)
     }
     group.name = m.sender.is_me ? 'You' : m.sender.name || group.name || 'Unknown'

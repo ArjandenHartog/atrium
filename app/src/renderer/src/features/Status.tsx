@@ -11,6 +11,7 @@ import {
 import { useShallow } from 'zustand/react/shallow'
 import type { Attachment, Message } from '@/api/types'
 import { Avatar } from '@/components/Avatar'
+import { NetworkBadge } from '@/components/NetworkBadge'
 import { useNow } from '@/hooks/useNow'
 import { avatarColor } from '@/lib/colors'
 import { displayName } from '@/lib/files'
@@ -52,6 +53,7 @@ const paper = (senderId: string): CSSProperties =>
 
 export function StatusPage() {
   const groups = useStatusGroups()
+  const busy = useStore((s) => s.statusBusy)
   const [openId, setOpenId] = useState<string | null>(null)
   // The order at the moment of opening: looking at someone must not reshuffle who comes next.
   const [order, setOrder] = useState<string[]>([])
@@ -80,9 +82,17 @@ export function StatusPage() {
       <div className="status-body">
         <header>
           <h1>Status</h1>
-          <p>Updates from the last 24 hours. Nobody is told that you looked at theirs.</p>
+          <p>
+            WhatsApp updates and Instagram stories from the last 24 hours. Nobody is told that you
+            looked at theirs.
+          </p>
+          {busy && (
+            <p role="status">
+              <span className="spinner" /> Looking for new stories…
+            </p>
+          )}
         </header>
-        {groups.length === 0 && (
+        {groups.length === 0 && !busy && (
           <div className="empty">
             <h2>No updates right now</h2>
             <p>When a contact posts a status, it shows up here and not between your chats.</p>
@@ -125,7 +135,13 @@ function Tiles({ groups, onOpen }: { groups: StatusGroup[]; onOpen: (id: string)
               onClick={() => onOpen(g.id)}
             >
               {media?.kind === 'image' && (
-                <img src={srcOf(media, 200)} alt="" loading="lazy" draggable={false} />
+                <img
+                  src={srcOf(media, 200)}
+                  alt=""
+                  loading="lazy"
+                  draggable={false}
+                  onError={(event) => (event.currentTarget.hidden = true)}
+                />
               )}
               {media?.kind === 'video' && (
                 <video src={`${srcOf(media)}#t=0.1`} preload="metadata" muted playsInline />
@@ -136,7 +152,9 @@ function Tiles({ groups, onOpen }: { groups: StatusGroup[]; onOpen: (id: string)
                 <b className="truncate">
                   <bdi>{displayName(g.name)}</bdi>
                 </b>
-                <span>{formatRelative(g.latestAt, now)}</span>
+                <span>
+                  <NetworkBadge id={g.network} size={14} /> {formatRelative(g.latestAt, now)}
+                </span>
               </span>
             </button>
           </li>

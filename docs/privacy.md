@@ -11,6 +11,8 @@ Atrium is local-first. This page says exactly what is stored where and what leav
    - **GIF search.** Only when you add your own key. What you type goes to the GIF service, and the chosen GIF is downloaded from it.
 4. **Optional sync account.** Off unless you create one. It goes through a server you choose. That server sees encrypted records, the account name you chose, when you sign in, how large the account is and the address your requests come from (for limiting attempts; not logged). It cannot read names, settings or drafts. Network sessions, message history and attachments are not synced. See [sync.md](sync.md).
 
+With an Instagram account connected, Atrium also asks Instagram for the stories of the people you follow: about once an hour, and when you open the Status page (at most every ten minutes). They are stored on your computer and removed after 24 hours.
+
 That is all. There is no Atrium account you have to create, no server of ours that the app contacts, no analytics, no crash reports and no ads. The app does not load images or fonts from the internet: its content security policy only allows the local core.
 
 If you set a proxy in Settings, the connections to the networks, the update check and download, and the two optional things above go through it. The connection between the app and the core on your own computer never does.

@@ -135,6 +135,8 @@ export interface UiState {
   drafts: Record<string, Draft>
   /** Until when the status updates of each person were looked at. */
   statusSeen: Record<string, number>
+  /** New stories are being fetched. */
+  statusBusy: boolean
   /** Messages that can still be taken back, with the time they go out. */
   held: Record<string, number>
   lightbox: Lightbox | null
@@ -246,8 +248,10 @@ export interface Actions {
   saveReminder(reminder: Partial<Reminder>): Promise<void>
   patchChats(chatIds: string[], patch: ChatPatch): Promise<void>
 
-  /** Loads the status updates of the last day. */
+  /** Loads the status updates of the last day and asks Instagram for new stories. */
   loadStatuses(): Promise<void>
+  /** Loads only the updates that are stored here. */
+  readStatuses(): Promise<void>
   /** Remembers that the updates of someone were looked at. Nobody is told. */
   seeStatus(senderId: string, at: number): void
 

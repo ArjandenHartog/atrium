@@ -227,6 +227,8 @@ export function createHttpClient({ baseUrl, token, mediaToken }: CoreConnection)
     unreact: (id: string, key: string) => del<Message>(message(id, `/reactions/${enc(key)}`)),
     bookmark: (id: string, on: boolean) =>
       request<Message>(on ? 'PUT' : 'DELETE', message(id, '/bookmark')),
+    /** Gets new Instagram stories; WhatsApp sends its updates by itself. Can take a while. */
+    refreshStatuses: () => post<void>('/v1/statuses/refresh'),
     bookmarks: () => get<Message[]>('/v1/bookmarks'),
 
     scheduled: () => get<Scheduled[]>('/v1/scheduled'),
