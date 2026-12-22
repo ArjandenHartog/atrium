@@ -256,7 +256,16 @@ func (mx *localMX) SendBridgeStatus(ctx context.Context, st *status.BridgeState)
 		}
 		mx.resolveStatus(ctx, st.RemoteID)
 	}
-	_, err := mx.m.store.UpsertAccount(ctx, AccountID(mx.network, st.RemoteID), store.AccountPatch{
+	accountID := AccountID(mx.network, st.RemoteID)
+	mx.m.accountMu.Lock()
+	defer mx.m.accountMu.Unlock()
+	// States come in from a queue of their own, so one can still arrive after signing out.
+	if mx.br.GetCachedUserLoginByID(st.RemoteID) == nil {
+		if _, err := mx.m.store.GetAccount(ctx, accountID); errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+	}
+	_, err := mx.m.store.UpsertAccount(ctx, accountID, store.AccountPatch{
 		Network:      mx.network,
 		DisplayName:  firstNonEmpty(st.RemoteName, st.RemoteProfile.Name),
 		Handle:       handle,
