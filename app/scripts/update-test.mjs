@@ -171,7 +171,7 @@ async function chatsShow(page) {
     }
     await page.send('Page.bringToFront')
     await page.waitFor(rows, 20_000).catch(async (again) => {
-      throw new Error(`${again.message}; ${JSON.stringify(await look())}`)
+      throw new Error(`${again.message}; ${JSON.stringify(await look())}`, { cause: again })
     })
     console.log('      the window was not drawn; in front it is')
   }
