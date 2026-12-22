@@ -94,6 +94,8 @@ type Manager struct {
 
 	// retries holds the means to fetch files again that were not downloaded for lack of disk space.
 	retries mediaRetries
+	// stories remembers when Instagram was asked for them, see stories.go.
+	stories storyKeeper
 }
 
 func NewManager(log zerolog.Logger, st *store.Store, md *media.Store, dataDir string) *Manager {
@@ -187,6 +189,7 @@ func (m *Manager) Start(ctx context.Context) error {
 		}(c)
 	}
 	go m.watchSleep(ctx)
+	go m.watchStories(ctx)
 	return nil
 }
 

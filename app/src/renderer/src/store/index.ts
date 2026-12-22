@@ -41,6 +41,7 @@ export const useStore = create<AppState>()((set, get) => {
     soloKey: new URLSearchParams(location.search).get('chat'),
     drafts: loadDrafts(),
     statusSeen: loadStatusSeen(),
+    statusBusy: false,
     held: {},
     lightbox: null,
     toast: null,

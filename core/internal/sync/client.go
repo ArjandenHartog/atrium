@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/IAMichan/atrium/core/internal/infarisauth"
 	"github.com/IAMichan/atrium/core/internal/sync/proto"
 )
 
@@ -71,14 +72,16 @@ func isLoopback(host string) bool {
 type server struct {
 	base  string
 	token string
-	hc    *http.Client
+	// identity is the Infaris Auth token for the calls before there is a session.
+	identity string
+	hc       *http.Client
 	// skew, when set, learns how far this computer's clock is from the server's.
 	skew *atomic.Int64
 	now  func() time.Time // the device clock the skew is measured against
 }
 
 func newServer(base, token string) *server {
-	return &server{base: base, token: token, hc: &http.Client{Timeout: 40 * time.Second}}
+	return &server{base: base, token: token, hc: &http.Client{Timeout: 40 * time.Second, CheckRedirect: infarisauth.SameHost}}
 }
 
 func (s *server) do(ctx context.Context, method, path string, in, out any, hdr ...string) error {
@@ -99,6 +102,9 @@ func (s *server) do(ctx context.Context, method, path string, in, out any, hdr .
 	}
 	if s.token != "" {
 		req.Header.Set("Authorization", "Bearer "+s.token)
+	}
+	if s.identity != "" {
+		req.Header.Set(proto.IdentityHeader, s.identity)
 	}
 	for i := 0; i+1 < len(hdr); i += 2 {
 		req.Header.Set(hdr[i], hdr[i+1])

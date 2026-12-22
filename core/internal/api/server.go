@@ -47,6 +47,8 @@ type Backend interface {
 	SetSpace(ctx context.Context, accountID, spaceID string, on bool) error
 	// LoadHistory imports one more batch of older messages and reports whether there may be more.
 	LoadHistory(ctx context.Context, chat *model.Chat) (more bool, err error)
+	// RefreshStatuses gets new stories on networks that do not send them by themselves.
+	RefreshStatuses(ctx context.Context) error
 	// Mirror repeats a pin, mute or unread mark on the network. It never fails.
 	Mirror(ctx context.Context, chat *model.Chat, p store.ChatPatch, unread *bool)
 
@@ -191,6 +193,7 @@ func (s *Server) Handler() http.Handler {
 	route("PUT /v1/messages/{id}/bookmark", s.bookmark)
 	route("DELETE /v1/messages/{id}/bookmark", s.bookmark)
 	route("GET /v1/bookmarks", s.bookmarks)
+	route("POST /v1/statuses/refresh", s.refreshStatuses)
 	route("DELETE /v1/messages/{id}", s.deleteMessage)
 	route("POST /v1/messages/{id}/reactions", s.react)
 	route("DELETE /v1/messages/{id}/reactions/{key}", s.unreact)

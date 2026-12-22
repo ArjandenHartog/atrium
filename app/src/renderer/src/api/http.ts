@@ -27,8 +27,10 @@ import type {
   Space,
   Storage,
   SyncApproval,
+  SyncCodeSent,
   SyncCredentials,
   SyncDevice,
+  SyncMethod,
   SyncPairStatus,
   SyncStatus,
 } from './types'
@@ -227,6 +229,8 @@ export function createHttpClient({ baseUrl, token, mediaToken }: CoreConnection)
     unreact: (id: string, key: string) => del<Message>(message(id, `/reactions/${enc(key)}`)),
     bookmark: (id: string, on: boolean) =>
       request<Message>(on ? 'PUT' : 'DELETE', message(id, '/bookmark')),
+    /** Gets new Instagram stories; WhatsApp sends its updates by itself. Can take a while. */
+    refreshStatuses: () => post<void>('/v1/statuses/refresh'),
     bookmarks: () => get<Message[]>('/v1/bookmarks'),
 
     scheduled: () => get<Scheduled[]>('/v1/scheduled'),
@@ -270,6 +274,14 @@ export function createHttpClient({ baseUrl, token, mediaToken }: CoreConnection)
     // Account and sync (optional).
     syncStatus: () => get<SyncStatus>('/v1/sync/status'),
     syncNow: () => post<SyncStatus>('/v1/sync/now'),
+    syncMethod: (server: string) => get<SyncMethod>(`/v1/sync/method?server=${enc(server)}`),
+    syncEmailStart: (body: { server: string; email: string }) =>
+      post<SyncCodeSent>('/v1/sync/email/start', body),
+    syncEmailVerify: (code: string) => post<{ exists: boolean }>('/v1/sync/email/verify', { code }),
+    syncEmailCreate: (invite?: string) =>
+      post<{ recovery_key: string }>('/v1/sync/email/create', { invite }),
+    syncEmailUnlock: (recoveryKey: string) =>
+      post<SyncStatus>('/v1/sync/email/unlock', { recovery_key: recoveryKey }),
     syncSignUp: (c: SyncCredentials) => post<{ recovery_key: string }>('/v1/sync/signup', c),
     syncSignIn: (c: SyncCredentials) => post<SyncStatus>('/v1/sync/signin', c),
     syncRelogin: (password: string) => post<SyncStatus>('/v1/sync/relogin', { password }),
