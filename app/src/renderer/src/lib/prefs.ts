@@ -69,6 +69,8 @@ export interface Prefs {
   showAvatars: boolean
   logoSize: LogoSize
   logoTone: LogoTone
+  /** Your own photo instead of a letter, where a network has several accounts. */
+  accountPhotos: boolean
   clock: ClockFormat
   /** Width of the inbox in px. */
   inboxWidth: number
@@ -87,6 +89,8 @@ export interface Prefs {
   /** Pin, mute and mark as unread on the network itself too. */
   mirror: boolean
   chats: Record<string, ChatPrefs>
+  /** Accounts whose chats stay out of All chats and show only when you open their own inbox. */
+  hiddenAccounts: string[]
 
   /** Seconds to take back a message before it goes out. */
   undoSend: number
@@ -156,6 +160,7 @@ export const defaultPrefs: Prefs = {
   showAvatars: true,
   logoSize: 'normal',
   logoTone: 'color',
+  accountPhotos: true,
   clock: 'system',
   inboxWidth: 340,
   panelSide: 'right',
@@ -168,6 +173,7 @@ export const defaultPrefs: Prefs = {
   hideDeleted: false,
   mirror: false,
   chats: {},
+  hiddenAccounts: [],
   undoSend: 0,
   snippets: [],
   hotkeys: {},
