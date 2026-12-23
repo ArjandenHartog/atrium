@@ -47,7 +47,7 @@ export interface Command {
 
 const targetKey = (s: AppState): string | null => s.cursorKey ?? s.activeKey
 
-function focusComposer(): void {
+export function focusComposer(): void {
   document.querySelector<HTMLElement>('[data-composer]')?.focus()
 }
 

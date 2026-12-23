@@ -10,12 +10,20 @@ import { NetworkBadge } from '@/components/NetworkBadge'
 import { useActiveConversation, useAllConversations } from '@/hooks/useConversations'
 import type { Conversation } from '@/lib/merge'
 import { joinNames, networkInfo } from '@/lib/networks'
+import { isTouch } from '@/lib/screen'
 import { isStatusChat } from '@/lib/status'
 import { formatRelative, formatWake } from '@/lib/time'
 import { parseWhen } from '@/lib/when'
 import { useStore } from '@/store'
 import { useAiReady } from './chatActions'
-import { appCommands, conversationCommands, mailCommands, matches, type Command } from './commands'
+import {
+  appCommands,
+  conversationCommands,
+  focusComposer,
+  mailCommands,
+  matches,
+  type Command,
+} from './commands'
 import { searchWords, Snippet } from './Snippet'
 
 const SEARCH_DELAY_MS = 120
@@ -66,6 +74,14 @@ const HAS_ALIASES: Record<string, string> = {
   link: 'link',
   links: 'link',
   url: 'link',
+}
+
+/**
+ * Whoever jumps to a chat from here wants to write in it. This waits until the bar is gone and has
+ * given the focus back. With a finger the on-screen keyboard would cover the chat.
+ */
+function writeNext(): void {
+  if (!isTouch()) setTimeout(focusComposer, 0)
 }
 
 const EMPTY: SearchResult = { chats: [], contacts: [], messages: [] }
@@ -387,7 +403,10 @@ export function CommandPalette() {
 
     const jumpRow = (c: Conversation): Row => ({
       id: `jump:${c.key}`,
-      run: () => s.openConversation(c.key),
+      run: () => {
+        s.openConversation(c.key)
+        writeNext()
+      },
       content: (
         <>
           <Avatar name={c.title || '?'} seed={c.contactId ?? c.key} url={c.avatarUrl} size={22} />
@@ -421,6 +440,7 @@ export function CommandPalette() {
           run: () => {
             s.adoptChats([chat])
             s.openChat(chat.id)
+            writeNext()
           },
           content: (
             <>
@@ -459,6 +479,7 @@ export function CommandPalette() {
                 (chat) => {
                   s.adoptChats([chat])
                   s.openChat(chat.id)
+                  writeNext()
                 },
                 () => s.showToast('Could not start that chat', { tone: 'error' }),
               )
@@ -490,7 +511,9 @@ export function CommandPalette() {
             const page = await getClient().chats({ filter: 'archived', limit: 200 })
             s.adoptChats(page.chats)
           }
-          await s.openMessage(m)
+          const opened = s.openMessage(m)
+          writeNext()
+          await opened
         })().catch(() => s.showToast('Could not open that message', { tone: 'error' }))
       },
       content: (
