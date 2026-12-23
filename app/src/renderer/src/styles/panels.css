@@ -126,6 +126,14 @@
   opacity: 0;
 }
 
+.identities .identity-copy {
+  color: var(--muted);
+}
+
+.identities .identity-copy + .link-btn {
+  right: 42px;
+}
+
 .identities li:hover .link-btn,
 .identities .link-btn:focus-visible {
   opacity: 1;
@@ -547,6 +555,19 @@ mark {
   flex: 1;
   flex-direction: column;
   min-width: 0;
+}
+
+.member-open {
+  align-items: flex-start;
+  text-align: left;
+}
+
+.member-open > span {
+  max-width: 100%;
+}
+
+.member-open:hover > span:first-child {
+  text-decoration: underline;
 }
 
 .member-text span + span {

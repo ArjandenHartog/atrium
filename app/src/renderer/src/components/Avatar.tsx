@@ -3,6 +3,7 @@ import { useState } from 'react'
 import type { NetworkID } from '@/api/types'
 import { getClient } from '@/api/session'
 import { avatarColor, initials } from '@/lib/colors'
+import { useStore } from '@/store'
 import { NetworkBadge } from './NetworkBadge'
 
 interface Props {
@@ -12,6 +13,8 @@ interface Props {
   url?: string
   size?: number
   networks?: NetworkID[]
+  /** Makes a photo a button that shows it large. Not for use inside another button. */
+  zoom?: boolean
 }
 
 /** Network logos grow with the avatar but stay small enough to leave the face free. */
@@ -20,11 +23,11 @@ const badgeSize = (avatar: number): number => Math.min(24, Math.max(14, Math.rou
 /** Avatars that failed to load stay failed, so a row that scrolls back in does not retry them. */
 const failedUrls = new Set<string>()
 
-export function Avatar({ name, seed, url, size = 40, networks }: Props) {
+export function Avatar({ name, seed, url, size = 40, networks, zoom }: Props) {
   const [, setFailed] = useState(0)
   const src = url && !failedUrls.has(url) ? getClient().mediaUrl(url, size) : null
-  return (
-    <span className="avatar" style={{ width: size, height: size }} aria-hidden="true">
+  const content = (
+    <>
       <span
         className={src ? 'avatar-face' : 'avatar-face plain'}
         style={{
@@ -55,6 +58,25 @@ export function Avatar({ name, seed, url, size = 40, networks }: Props) {
           ))}
         </span>
       )}
+    </>
+  )
+  const box = { width: size, height: size }
+  if (zoom && url && src)
+    return (
+      <button
+        type="button"
+        className="avatar avatar-zoom"
+        style={box}
+        aria-label={`View photo of ${name}`}
+        title="View photo"
+        onClick={() => useStore.getState().setLightbox({ photo: { name, url } })}
+      >
+        {content}
+      </button>
+    )
+  return (
+    <span className="avatar" style={box} aria-hidden="true">
+      {content}
     </span>
   )
 }

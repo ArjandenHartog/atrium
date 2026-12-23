@@ -70,10 +70,14 @@ export interface MediaItem {
   message: Message
 }
 
-export interface Lightbox {
+/** Photos and videos of a chat to leaf through. */
+export interface MediaLightbox {
   items: MediaItem[]
   index: number
 }
+
+/** The full-window viewer: media of a chat, or the profile photo of a person or group. */
+export type Lightbox = MediaLightbox | { photo: { name: string; url: string } }
 
 /** The one dialog that can be open on top of the app. */
 export type DialogState =

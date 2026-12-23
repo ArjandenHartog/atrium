@@ -4,6 +4,7 @@ import {
   Bell,
   BellOff,
   ChevronRight,
+  Copy,
   Eye,
   FolderOpen,
   LogOut,
@@ -42,10 +43,12 @@ import {
   confirmDelete,
   confirmLeave,
   isMentionsOnly,
+  openPersonChat,
   unblock,
 } from './chatActions'
 import { LabelIcon } from './labelIcon'
 import { useMembers } from './members'
+import { copyText } from './messageActions'
 import { ChatMenu } from './RowMenu'
 import { GroupPhoto } from './thread-parts/GroupPhoto'
 
@@ -75,7 +78,8 @@ export function ContactPanel({ conversation }: { conversation: Conversation }) {
             name={title}
             seed={conversation.contactId ?? conversation.key}
             url={conversation.avatarUrl}
-            size={88}
+            size={128}
+            zoom
           />
           {group && primary?.capabilities.set_avatar && conversation.chats.length === 1 && (
             <GroupPhoto chat={primary} hasPhoto={!!conversation.avatarUrl} />
@@ -392,6 +396,17 @@ function Identity(props: {
         </span>
         <AccountTag accountId={props.accountId} />
       </span>
+      {props.handle && (
+        <button
+          type="button"
+          className="icon-btn small identity-copy"
+          aria-label={`Copy ${props.handle}`}
+          title="Copy"
+          onClick={() => copyText(props.handle ?? '')}
+        >
+          <Copy size={13} aria-hidden="true" />
+        </button>
+      )}
       {props.onUnmerge && (
         <button
           className="link-btn"
@@ -529,13 +544,8 @@ function Members({ chat, conversation }: { chat: Chat; conversation: Conversatio
       <ul className="members">
         {visible.map((p) => (
           <li key={p.id}>
-            <Avatar name={p.name} seed={p.id} url={p.avatar_url} size={32} />
-            <span className="member-text">
-              <span className="truncate">
-                <bdi>{displayName(p.name)}</bdi>
-              </span>
-              {p.handle && p.handle !== p.name && <span className="truncate">{p.handle}</span>}
-            </span>
+            <Avatar name={p.name} seed={p.id} url={p.avatar_url} size={32} zoom />
+            <MemberName person={p} accountId={chat.account_id} />
             {p.is_me && <span className="member-role">You</span>}
             {p.admin && <span className="member-role">Admin</span>}
             {mayRemove && !p.is_me && (
@@ -557,6 +567,37 @@ function Members({ chat, conversation }: { chat: Chat; conversation: Conversatio
         </button>
       )}
     </section>
+  )
+}
+
+/** Name of a member. A click opens the chat with that person. */
+function MemberName({ person, accountId }: { person: Person; accountId: string }) {
+  const [busy, setBusy] = useState(false)
+  const text = (
+    <>
+      <span className="truncate">
+        <bdi>{displayName(person.name)}</bdi>
+      </span>
+      {person.handle && person.handle !== person.name && (
+        <span className="truncate">{person.handle}</span>
+      )}
+    </>
+  )
+  if (person.is_me) return <span className="member-text">{text}</span>
+  const open = (): void => {
+    if (busy) return
+    setBusy(true)
+    void openPersonChat(accountId, person.id).finally(() => setBusy(false))
+  }
+  return (
+    <button
+      type="button"
+      className="member-text member-open"
+      title={`Chat with ${displayName(person.name)}`}
+      onClick={open}
+    >
+      {text}
+    </button>
   )
 }
 

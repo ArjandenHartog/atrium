@@ -28,6 +28,20 @@ export function can(c: Conversation, cap: 'leave' | 'block' | 'report' | 'delete
   return c.chats.some((chat) => chat.capabilities[cap])
 }
 
+/** Opens the chat with a person, and makes it first when there is none yet. False when that fails. */
+export async function openPersonChat(accountId: string, personId: string): Promise<boolean> {
+  const { adoptChats, openChat, showToast } = useStore.getState()
+  try {
+    const chat = await getClient().startChat(accountId, personId)
+    adoptChats([chat])
+    openChat(chat.id)
+    return true
+  } catch {
+    showToast('Could not start that chat', { tone: 'error' })
+    return false
+  }
+}
+
 export function openOwnWindow(c: Conversation): void {
   window.atrium?.openChatWindow(c.key)
 }
