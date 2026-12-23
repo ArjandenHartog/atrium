@@ -38,6 +38,7 @@ export type SettingsSection =
   | 'actions'
   | 'labels'
   | 'shortcuts'
+  | 'handsfree'
   | 'extras'
   | 'system'
   | 'about'
