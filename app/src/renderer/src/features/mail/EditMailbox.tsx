@@ -7,12 +7,14 @@ import { useStore } from '@/store'
 import { MicrosoftAgain } from './microsoft'
 import { Buttons, Modal, closeDialog, useAction } from '../dialogs/kit'
 
-export function confirmRemoveMailbox(box: Mailbox): void {
+/** `replaced`: the same mail is in Atrium itself now. */
+export function confirmRemoveMailbox(box: Mailbox, replaced = false): void {
   useStore.getState().openDialog({
     type: 'confirm',
-    title: `Remove ${box.name}?`,
-    text:
-      box.kind === 'web'
+    title: replaced ? `Remove the web page of ${box.name}?` : `Remove ${box.name}?`,
+    text: replaced
+      ? 'This mailbox is in Atrium itself now. With its web page you would see the same mail twice.'
+      : box.kind === 'web'
         ? 'Atrium forgets this mailbox and its sign-in on this computer. Your mail stays on the server.'
         : 'Atrium forgets the password and deletes its copy of the mail on this computer. Your mail stays on the server.',
     action: 'Remove mailbox',

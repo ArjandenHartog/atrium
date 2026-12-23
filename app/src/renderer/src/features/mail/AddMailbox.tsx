@@ -6,6 +6,8 @@ import type { AgentRequest } from '@/api/types'
 import { LABEL_COLORS } from '@/lib/labels'
 import { boxColor, emailsIn } from '@/lib/mail'
 import { useStore } from '@/store'
+import { confirmRemoveMailbox } from './EditMailbox'
+import { fasterWay } from './faster'
 import { useMicrosoftSignIn } from './microsoft'
 import { Buttons, Modal, closeDialog, errorMessage, useAction } from '../dialogs/kit'
 
@@ -74,14 +76,17 @@ function freeColor(): string {
   return LABEL_COLORS.reduce((best, c) => (count(c) < count(best) ? c : best))
 }
 
-export function AddMailbox({ ask }: { ask?: AgentRequest }) {
+export function AddMailbox({ ask, insteadId }: { ask?: AgentRequest; insteadId?: string }) {
   const asked = ask?.mailboxes?.[0]
   const boxes = useStore((s) => s.mail.boxes)
-  const [text, setText] = useState(asked?.email ?? '')
-  const [picked, setPicked] = useState<MailProvider | null>(asked?.provider ?? null)
+  const [instead] = useState(() => boxes.find((b) => b.id === insteadId))
+  const [text, setText] = useState(asked?.email ?? instead?.email ?? '')
+  const [picked, setPicked] = useState<MailProvider | null>(
+    asked?.provider ?? (instead ? fasterWay(instead, boxes) : null),
+  )
   const [guessed, setGuessed] = useState<MailProvider | null>(null)
   const [guessing, setGuessing] = useState(false)
-  const [name, setName] = useState(asked?.name ?? '')
+  const [name, setName] = useState(asked?.name ?? instead?.name ?? '')
   const [username, setUsername] = useState(asked?.username ?? '')
   const [password, setPassword] = useState('')
   const [imap, setImap] = useState(asked?.imap ?? IMAP)
@@ -208,6 +213,9 @@ export function AddMailbox({ ask }: { ask?: AgentRequest }) {
       const box = added[0]
       if (!box) return
       s.openMail({ mailbox: box.id, folder: null })
+      // Both would show the same mail twice. A person decides, once the new one works.
+      if (instead && instead.email.toLowerCase() === box.email.toLowerCase())
+        confirmRemoveMailbox(instead, true)
       if (box.secret_in === 'file')
         s.showToast(
           'This computer has no keychain, so the password is in a file that only you can read',
@@ -258,7 +266,9 @@ export function AddMailbox({ ask }: { ask?: AgentRequest }) {
       sub={
         ask
           ? 'Your AI agent asks for this mailbox. You type the password here; the agent does not see it.'
-          : undefined
+          : instead
+            ? 'Mail in Atrium itself opens at once, comes in by itself and can be searched offline.'
+            : undefined
       }
       width={540}
       onClose={close}

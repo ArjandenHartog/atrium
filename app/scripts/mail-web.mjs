@@ -3,7 +3,7 @@
 // provider and the app needs no switch to test it. Needs a build (npm run build), the core
 // (make core) and openssl. Exit code 1 on any failure.
 //   node scripts/mail-web.mjs            ATRIUM_OUT=out-x for a build in another folder,
-//   ATRIUM_ONLY=pages,lists,gmail,inbox,send,silent,refuse,lost,memory to run a part
+//   ATRIUM_ONLY=pages,ahead,lists,gmail,inbox,send,silent,refuse,lost,memory to run a part
 import { execFileSync, spawnSync } from 'node:child_process'
 import {
   chmodSync,
@@ -753,6 +753,111 @@ const testInbox = jobPart(
   },
 )
 
+// Pages that open before somebody asks for them, and what that saves with a slow web mail.
+async function testAhead(display) {
+  const port = 9360
+  const slow = { hover: true, tabs: true, count: 12, wait: 2000 }
+  const app = await start('ahead', port, display, { a: slow, b: slow, c: slow })
+  const { server, step } = app
+  let page = await app.open()
+  const boxes = ['a', 'b', 'c'].map((id) => box(id))
+  const timed = async (fn) => {
+    const from = Date.now()
+    await fn()
+    return Date.now() - from
+  }
+  const drawn = (target) => inTarget(target, `document.querySelectorAll('[role=option]').length`)
+  try {
+    await page.sync(boxes, { awake: 1, checkMinutes: 0 })
+    for (const { id } of boxes) {
+      await page.show(id)
+      await page.signIn(id)
+      await page.until(id, 'ready')
+    }
+    await page.close()
+    page = await app.open()
+    await step('after a start the pages open by themselves, as many as may stay', async () => {
+      await page.sync(boxes, { awake: 2, checkMinutes: 30 })
+      let most = 0
+      await page.poll(
+        async () => {
+          most = Math.max(most, (await targets(port)).length)
+          const told = await page.evaluate(
+            `[...new Set(window.recent.filter((r) => r.complete).map((r) => r.id + ' ' + r.tab))].sort()`,
+          )
+          return told.length === 6 || told
+        },
+        'both parts of all inboxes',
+        50_000,
+      )
+      await page.poll(async () => (await targets(port)).length === 2, 'the hidden page to go')
+      assert(most <= 3, `${most} pages at once`)
+      for (const id of ['a', 'b']) same((await page.state(id)).status, 'ready', id)
+      same((await page.state('c')).status, 'asleep', 'c')
+      for (const target of await targets(port)) {
+        assert((await drawn(target)) > 0, 'an empty list')
+        assert(!(await inTarget(target, 'document.hasFocus()')), 'the page took the keyboard')
+        await inTarget(target, 'window.same = true')
+      }
+    })
+    await step('such a page is there at once, and one that sleeps is not', async () => {
+      const visible = async () => {
+        for (const target of await targets(port))
+          if (
+            (await inTarget(
+              target,
+              `document.visibilityState === 'visible' && innerWidth > 800`,
+            )) &&
+            (await drawn(target)) > 0
+          )
+            return inTarget(target, 'window.same === true')
+        return null
+      }
+      const until = async (same) => {
+        while ((await visible()) !== same) await sleep(20)
+      }
+      const warm = await timed(async () => {
+        await page.show('a')
+        await until(true)
+      })
+      await page.evaluate('window.atrium.mailWebHide()')
+      assert(warm < 1000, `${warm} ms`)
+      return `${warm} ms`
+    })
+    await step('a mail goes to the trash there without another page', async () => {
+      const { inbox, trash } = server.user('b')
+      const { key } = inbox[3]
+      let most = 0
+      let busy = true
+      const watch = (async () => {
+        while (busy) {
+          most = Math.max(most, (await targets(port)).length)
+          await sleep(50)
+        }
+      })()
+      const warm = await timed(() => page.run('b', 'trash', { key }))
+      busy = false
+      await watch
+      same([trash[0]?.key, inbox.length, most], [key, 11, 2], 'trash, inbox and pages')
+      const other = server.user('c')
+      const cold = await timed(() => page.run('c', 'trash', { key: other.inbox[3].key }))
+      same(other.inbox.length, 11, 'inbox of the one that sleeps')
+      assert(warm < cold, `${warm} ms, and ${cold} ms asleep`)
+      return `${warm} ms; ${cold} ms in one that sleeps`
+    })
+    await step('what is not in its list goes the long way', async () => {
+      const { inbox } = server.user('b')
+      const mail = inbox.find((m) => m.other)
+      const { length } = inbox
+      await page.run('b', 'trash', { key: mail.key })
+      same([inbox.includes(mail), inbox.length], [false, length - 1], 'inbox')
+    })
+  } finally {
+    await page.close()
+    server.stop()
+  }
+}
+
 const testSend = jobPart(
   'send',
   9355,
@@ -975,7 +1080,7 @@ console.log(`on ${display.name}`)
 const only = process.env.ATRIUM_ONLY?.split(',')
 const parts = Object.entries({
   ...{ memory: testMemory, silent: testSilent, send: testSend },
-  ...{ pages: testPages, lists: testLists, gmail: testGmail, inbox: testInbox },
+  ...{ pages: testPages, ahead: testAhead, lists: testLists, gmail: testGmail, inbox: testInbox },
   ...{ refuse: testUnseen('refuse', 9357, 'refuse', 0), lost: testUnseen('lost', 9358, 'lost', 1) },
 }).filter(([name]) => !only || only.includes(name))
 /** At the same time: most of the work is waiting for a page. */

@@ -29,7 +29,9 @@ Many organisations do not let people connect mail programs: IMAP is off and an a
 
 - **Ten mailboxes, ten sign-ins.** Every mailbox has a session of its own, so accounts of different organisations do not get in each other's way.
 - **Shared mailboxes.** A shared mailbox can use the sign-in of the mailbox that has access to it. Then you sign in once.
-- **Light.** Only the pages you used last stay in memory (two, unless you change it). The others sleep and Atrium looks one by one whether there is new mail.
+- **Ready before you ask.** A few seconds after a start Atrium opens the first mailboxes out of sight, as many as may stay awake, so they are there at once when you click. It does not do this when "Look for new mail in the others" is off, or while the window of Atrium is hidden.
+- **Light.** Only the pages you used last stay in memory (two, unless you change it; each takes a few hundred MB). The others sleep and Atrium looks one by one whether there is new mail.
+- **Faster still.** The lightning button above the page adds the same mailbox with the sign-in of Microsoft (or an app password of Gmail), so that the mail is in Atrium itself. When that works, Atrium asks whether the web page can go. When your organisation says no, nothing changes.
 - **The rules of your organisation still count.** If it only lets managed computers in, or asks you to sign in every day, that is also so in Atrium. Atrium does not go around that.
 
 Agents and the command line work in web mailboxes too, by doing in the page what you would do there. That is slower than IMAP, needs Atrium to be open, and can break for a while when Microsoft or Google change their page. If your organisation has rules for automatic tools or AI, they apply here as well.
@@ -44,7 +46,7 @@ Some schools and companies turn app passwords off. Use **Gmail on the web** ther
 
 ## What you can do with it
 
-All of this is for Microsoft, Gmail and IMAP mailboxes. A web mailbox has the functions of its provider. Its newest mail is in **All inboxes** and **Today** with the rest, also the part that Outlook calls Other. From there you can open, archive, trash, and mark it as read or unread; Atrium does that in the page, which takes a few seconds for each. Also search on the server looks in the web mailboxes too.
+All of this is for Microsoft, Gmail and IMAP mailboxes. A web mailbox has the functions of its provider. Its newest mail is in **All inboxes** and **Today** with the rest, also the part that Outlook calls Other. From there you can open, archive, trash, and mark it as read or unread; Atrium does that in the page: at once when it is awake and has the button on the row, otherwise it takes a few seconds for each. Also search on the server looks in the web mailboxes too.
 
 - **Today.** The first page: unread mail from people, newsletters as one line, who did not answer you, what goes out today and what needs you.
 - **Send later.** The arrow next to Send has a few times, or type one: "friday 9am", "over 2 uur". The mail waits in the outbox, where you can change, send or cancel it. Atrium has to be open at that time; otherwise the mail goes out at the next start. When the connection breaks while a mail is being sent, nobody knows whether it arrived. Atrium then says so and never sends it again by itself.

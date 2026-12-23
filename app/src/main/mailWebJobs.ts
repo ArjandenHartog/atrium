@@ -42,6 +42,8 @@ export interface JobPage {
   at: 'new' | 'inbox' | 'elsewhere'
   /** Set right before Send is pressed: from then on nobody may say that nothing was sent. */
   pressedSend: boolean
+  /** Somebody else needs the page now, so reading ends with what there is. */
+  stopped?: () => boolean
 }
 
 export class MailJob {
@@ -173,7 +175,7 @@ export class MailJob {
       const until = this.by(FIND_MS)
       const rows = await this.collect(first, (found) => found.size >= limit, until)
       // A page that is slow or still busy may have more than it showed.
-      const all = rows.length < limit && Date.now() < until
+      const all = rows.length < limit && Date.now() < until && !this.state.stopped?.()
       const complete = all && (await this.page.call<boolean>('busy')) === false
       await this.page.call('scroll', this.page.kind, true)
       return { tab, complete, messages: rows.slice(0, limit) }
@@ -202,7 +204,7 @@ export class MailJob {
   ): Promise<MailRow[]> {
     const found = new Map(first.map((row) => [row.key, row]))
     let stuck = 0
-    while (!enough(found) && stuck < 3 && Date.now() < until) {
+    while (!enough(found) && stuck < 3 && Date.now() < until && !this.state.stopped?.()) {
       const moved = await this.page.call<boolean>('scroll', this.page.kind, false)
       await wait(moved ? 200 : 400)
       const size = found.size
@@ -327,19 +329,44 @@ export class MailJob {
     if (this.page.kind === 'gmail') return this.changeInGmail(key, change)
     const row = await this.locate(key)
     if (!row) throw this.notFound()
-    const as = change === 'unread'
-    if (change === 'seen' || change === 'unread') {
-      if (row.unread === as) return { done: true }
-    }
-    const done = async (): Promise<boolean> => {
-      const rows = await this.rows()
-      if (!rows) return false
-      const now = rows.find((r) => r.key === key)
-      return change === 'seen' || change === 'unread' ? now?.unread === as : !now
-    }
+    if (this.isSo(row, change)) return { done: true }
+    const done = (): Promise<boolean> => this.did(key, change)
     if (!(await this.pressCommand(key, change, done))) {
       throw new Error(`Atrium did not find the button for this in the page of ${this.box.name}.`)
     }
+    return this.confirm(done)
+  }
+
+  /** Only with the buttons of the row, so that no mail opens. null when nothing was pressed. */
+  async quick(key: string, change: Change): Promise<{ done: true } | null> {
+    const row = (await this.rows())?.find((r) => r.key === key)
+    if (!row) return null
+    if (this.isSo(row, change)) return { done: true }
+    // The buttons can come a moment after the pointer is on the row.
+    const pressed = await this.page.poll(
+      () => this.page.call<boolean>('command', this.page.kind, key, COMMANDS[change]),
+      this.by(1000),
+    )
+    return pressed ? this.confirm(() => this.did(key, change)) : null
+  }
+
+  private isSo(row: MailRow | undefined, change: Change): boolean {
+    if (change === 'seen' || change === 'unread') return row?.unread === (change === 'unread')
+    return !row
+  }
+
+  private async did(key: string, change: Change): Promise<boolean> {
+    const rows = await this.rows()
+    return (
+      !!rows &&
+      this.isSo(
+        rows.find((r) => r.key === key),
+        change,
+      )
+    )
+  }
+
+  private async confirm(done: () => Promise<boolean>): Promise<{ done: true }> {
     if (await this.page.poll(done, this.by(EFFECT_MS))) return { done: true }
     throw new Error(
       `The page of ${this.box.name} did not show that it worked. Look there before you try again.`,

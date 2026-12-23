@@ -99,8 +99,8 @@ export type DialogState =
   | { type: 'shortcuts' }
   | { type: 'spaces'; accountId: string }
   | { type: 'summary'; key: string }
-  /** With `ask` it is an AI agent that wants this mailbox. */
-  | { type: 'mail-add'; ask?: AgentRequest }
+  /** With `ask` it is an AI agent that wants this mailbox. `instead` is a web mailbox to replace. */
+  | { type: 'mail-add'; ask?: AgentRequest; instead?: string }
   | { type: 'mail-edit'; id: string }
   | {
       type: 'mail-when'

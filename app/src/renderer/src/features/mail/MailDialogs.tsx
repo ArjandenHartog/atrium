@@ -18,7 +18,7 @@ export function MailDialogs() {
   const dialog = useStore((s) => (s.dialog?.type.startsWith('mail-') ? s.dialog : null))
   switch (dialog?.type) {
     case 'mail-add':
-      return <AddMailbox ask={dialog.ask} />
+      return <AddMailbox ask={dialog.ask} insteadId={dialog.instead} />
     case 'mail-edit':
       return <EditMailbox id={dialog.id} />
     case 'mail-when':
