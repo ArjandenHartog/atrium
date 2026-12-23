@@ -209,6 +209,7 @@
   "The page did not accept it": "De pagina nam het niet aan",
   "There is new mail in a mailbox": "Er is nieuwe mail in een mailbox",
   "There is no login for this page in 1Password.": "Er is geen login voor deze pagina in 1Password.",
+  "This account asks for a passkey. Choose another way to sign in on the page.": "Dit account vraagt om een passkey. Kies op de pagina een andere manier om in te loggen.",
   "This login in 1Password has no password.": "Deze login in 1Password heeft geen wachtwoord.",
   "This login in 1Password is not for this page.": "Deze login in 1Password hoort niet bij deze pagina.",
   "This page is not secure, so nothing is typed.": "Deze pagina is niet beveiligd, dus er wordt niets getypt.",

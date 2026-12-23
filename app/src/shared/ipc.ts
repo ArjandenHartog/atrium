@@ -313,7 +313,7 @@ export interface AtriumBridge {
   /** The logins in 1Password that fit the page of a mailbox. Rejects with a readable reason. */
   mailWebLogins(id: string, address: string): Promise<SignInChoices>
   /** Signs in on the page with one of them, through the 1Password app. */
-  mailWebSignIn(id: string, ref: string): Promise<'done' | 'partly' | 'stuck'>
+  mailWebSignIn(id: string, ref: string): Promise<'done' | 'partly' | 'stuck' | 'passkey'>
   /** Opens one message in the page of a mailbox, as soon as that is shown. */
   mailWebOpen(id: string, key: string): void
   /** Looks for new mail in all web mailboxes now. */
