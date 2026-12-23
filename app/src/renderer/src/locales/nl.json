@@ -2839,5 +2839,12 @@
   "not in All chats": "niet in Alle chats",
   "{0} (not in All chats)": "{0} (niet in Alle chats)",
   "Every inbox is hidden": "Elke inbox is verborgen",
-  "Click the logo of a network to open it, or show it here again from the filter menu.": "Klik op het logo van een netwerk om het te openen, of toon het hier weer via het filtermenu."
+  "Click the logo of a network to open it, or show it here again from the filter menu.": "Klik op het logo van een netwerk om het te openen, of toon het hier weer via het filtermenu.",
+  "Show channels": "Kanalen tonen",
+  "Channels": "Kanalen",
+  "No channels yet": "Nog geen kanalen",
+  "Channels you follow on WhatsApp or Telegram show up here.": "Kanalen die je volgt op WhatsApp of Telegram verschijnen hier.",
+  "Actions for channels": "Acties voor kanalen",
+  "Channels among your chats": "Kanalen tussen je chats",
+  "Shows channels you follow in All chats and notifies you about them. Off: they are only in their own list.": "Toont kanalen die je volgt in Alle chats en geeft er meldingen van. Uit: ze staan alleen in hun eigen lijst."
 }
