@@ -10,6 +10,7 @@ import { accountLevel, accountStatusText } from '@/lib/health'
 import { isWebVersion } from '@/lib/web'
 import { useStore } from '@/store'
 import { hasSpaces } from '../dialogs/SpacesDialog'
+import { MailSettings } from '../mail/MailSettings'
 import { AgentSettings } from './Agents'
 import { Group, Problem, Switch } from './kit'
 
@@ -52,6 +53,7 @@ export function AccountsSettings() {
           </button>
         </div>
       </Group>
+      {!isWebVersion && <MailSettings />}
       <Group title="On the network itself">
         <Switch
           id="mirror"

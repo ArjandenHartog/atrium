@@ -30,6 +30,7 @@ import (
 	"github.com/IAMichan/atrium/core/internal/bridges"
 	"github.com/IAMichan/atrium/core/internal/demo"
 	"github.com/IAMichan/atrium/core/internal/events"
+	"github.com/IAMichan/atrium/core/internal/mail"
 	"github.com/IAMichan/atrium/core/internal/media"
 	"github.com/IAMichan/atrium/core/internal/schedule"
 	"github.com/IAMichan/atrium/core/internal/store"
@@ -51,6 +52,13 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "mcp" {
 		if err := runMCP(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, "atriumd mcp:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "mail" {
+		if err := agent.MailCLI(context.Background(), os.Args[2:], agentDirs(), os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "atriumd mail:", err)
 			os.Exit(1)
 		}
 		return
@@ -183,13 +191,29 @@ func run(o options) error {
 
 	sched := schedule.New(log, st, backend)
 
+	// Mail is an extra: when its database cannot open, the chats still work.
+	mails, err := mail.Open(ctx, mail.Options{Log: log, Hub: hub, Dir: o.dataDir, Demo: o.demo, Rich: o.demo})
+	if err != nil {
+		mails = nil
+		log.Error().Err(err).Msg("Mail is not available")
+	} else {
+		defer func() { _ = mails.Close() }()
+		if err = mails.Start(ctx); err != nil {
+			log.Error().Err(err).Msg("Mail could not start")
+		}
+	}
+	syncedMail := mails
+	if o.demo {
+		syncedMail = nil // made-up mailboxes never go into an account
+	}
+
 	// Optional account and sync; it does nothing until the person signs in.
 	syncDir := filepath.Join(o.dataDir, "sync")
 	if err = os.MkdirAll(syncDir, 0o700); err != nil {
 		return err
 	}
 	host, _ := os.Hostname()
-	syncer, err := sync.New(sync.Options{Log: log, Store: st, Hub: hub, Dir: syncDir, DeviceName: host, Platform: runtime.GOOS})
+	syncer, err := sync.New(sync.Options{Log: log, Store: st, Mail: syncedMail, Hub: hub, Dir: syncDir, DeviceName: host, Platform: runtime.GOOS})
 	if err != nil {
 		return fmt.Errorf("open sync state: %w", err)
 	}
@@ -208,7 +232,7 @@ func run(o options) error {
 	}
 	agents := agent.NewAccess(filepath.Join(o.dataDir, "agent"), exe)
 	srv, err := api.New(api.Options{
-		Log: log, Store: st, Media: md, Hub: hub, Backend: backend, Scheduler: sched, Sync: syncer, Agent: agents, Token: token, Demo: o.demo, DataDir: o.dataDir,
+		Log: log, Store: st, Media: md, Hub: hub, Backend: backend, Scheduler: sched, Sync: syncer, Agent: agents, Mail: mails, Token: token, Demo: o.demo, DataDir: o.dataDir,
 		WebHost:        bridges.WebHost,
 		AllowedOrigins: strings.FieldsFunc(o.allowOrigins, func(r rune) bool { return r == ',' }),
 	})
