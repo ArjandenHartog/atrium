@@ -219,12 +219,10 @@ export class MailWeb {
   }
 
   async logins(id: unknown, address: unknown): Promise<SignInChoices> {
-    const page = this.openPage(id)
-    return choicesFor(
-      await this.passwords.logins(),
-      page.page.url,
-      typeof address === 'string' ? address.slice(0, 320) : '',
-    )
+    const { url } = this.openPage(id).page
+    const mine = typeof address === 'string' ? address.slice(0, 320) : ''
+    const logins = await this.passwords.logins((so) => !!choicesFor(so, url, mine).auto)
+    return choicesFor(logins, url, mine)
   }
 
   /** Signs in with one of them. Only on the page in front of the person, and one at a time. */

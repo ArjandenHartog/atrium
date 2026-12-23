@@ -38,6 +38,8 @@ export function SignInMenu({ box, needed }: { box: Mailbox; needed: boolean }) {
       const { showToast } = useStore.getState()
       if (result === 'done') showToast('Signed in')
       else if (result === 'partly') showToast('Go on in the page')
+      else if (result === 'passkey')
+        showToast('This account asks for a passkey. Choose another way to sign in on the page.')
       else showToast('The page did not accept it', { tone: 'error' })
     } catch (e) {
       fail(e)
