@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- The folders of a web mailbox next to it in Mail, with how many are unread and the folders inside folders. Pressing one opens it in the page of the mailbox. Atrium reads them from the page and shows them again while the page sleeps.
 - Hands-free: hear new messages and read, answer, send, edit, delete, forward and react by voice, in Dutch and English. At your computer with Ctrl or Cmd+Shift+Space, and on the way through Siri on AirPods, Apple Watch and iPhone or a page for Android. Say "send this to T3 Code" to give a message to a coding agent, answer its questions, hear when it is done and send its answer back. Off by default ([docs/hands-free.md](docs/hands-free.md)). Not yet tested on real phones and watches.
 - Keep an inbox out of All chats: right-click its logo, or untick it in the filter menu. A click on the logo still shows its chats.
 - Sign in to a web mailbox with 1Password: a key button in the bar of the mailbox types the right login on the Microsoft or Google page, step by step (address, password, code). It asks the 1Password app for permission each time, checks that the login belongs to the page, and keeps no password. Needs the command line tool of 1Password with “Integrate with the 1Password CLI” turned on.

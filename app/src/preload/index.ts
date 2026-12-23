@@ -62,6 +62,7 @@ const bridge: AtriumBridge = {
   mailWebAction: (id, action) => ipcRenderer.send(IPC.mailWebAction, id, action),
   mailWebLogins: (id, address) => ipcRenderer.invoke(IPC.mailWebLogins, id, address),
   mailWebSignIn: (id, ref) => ipcRenderer.invoke(IPC.mailWebSignIn, id, ref),
+  mailWebFolder: (id, key) => ipcRenderer.invoke(IPC.mailWebFolder, id, key),
   mailWebSignOut: (id) => ipcRenderer.invoke(IPC.mailWebSignOut, id),
   mailWebRun: (job) => ipcRenderer.invoke(IPC.mailWebRun, job),
   mailWebOpen: (id, key) => ipcRenderer.send(IPC.mailWebOpen, id, key),

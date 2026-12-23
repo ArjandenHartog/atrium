@@ -196,6 +196,28 @@ export class MailWeb {
   private signingIn = false
 
   /** The logins in 1Password that fit the page that is open now. */
+  /** Opens a folder of a mailbox in its page, which may still have to open. */
+  async openFolder(id: unknown, key: unknown): Promise<boolean> {
+    const box = isMailId(id) ? this.boxes.get(id) : undefined
+    if (!box || typeof key !== 'string' || !key || key.length > 300) return false
+    const until = Date.now() + 12_000
+    let page = this.awake.get(box.id)
+    while (!(page?.page.alive && this.state(box.id).status === 'ready') && Date.now() < until) {
+      await wait(300)
+      page = this.awake.get(box.id)
+    }
+    // Never away from a mail that somebody is writing.
+    if (!page?.page.alive || page.composing) return false
+    if (box.provider === 'gmail-web') {
+      if (!/^#[\w/%+.-]{1,200}$/.test(key)) return false
+      const here = new URL(page.page.url)
+      here.hash = key
+      page.page.go(here.href)
+    } else if ((await page.page.call<boolean>('openFolder', key)) !== true) return false
+    this.look(page, LOOK_MS.loading)
+    return true
+  }
+
   async logins(id: unknown, address: unknown): Promise<SignInChoices> {
     const page = this.openPage(id)
     return choicesFor(
@@ -354,7 +376,13 @@ export class MailWeb {
     if (!this.boxes.has(id)) return
     const old = this.state(id)
     const state = { ...old, ...next }
-    if (this.states.has(id) && state.status === old.status && state.unread === old.unread) return
+    if (
+      this.states.has(id) &&
+      state.status === old.status &&
+      state.unread === old.unread &&
+      JSON.stringify(state.folders) === JSON.stringify(old.folders)
+    )
+      return
     this.states.set(id, state)
     this.options.changed(state)
   }
@@ -501,7 +529,7 @@ export class MailWeb {
     if (page.timer) return
     if (facts) {
       page.composing = facts.composing
-      const { status: read, unread } = readFacts(box, facts)
+      const { status: read, unread, folders } = readFacts(box, facts)
       let status = read
       if (status !== 'elsewhere' || page.page.contents.isLoading()) page.awaySince = 0
       else page.awaySince ||= Date.now()
@@ -516,7 +544,7 @@ export class MailWeb {
       }
       if (status === 'loading' && Date.now() - page.openedAt > OPEN_MS) status = 'ready'
       // No number in a page that is still opening says nothing about the one of before.
-      this.set(box.id, status === 'loading' ? { status } : { status, unread })
+      this.set(box.id, status === 'loading' ? { status } : { status, unread, folders })
       if (status === 'ready') {
         this.signedIn(box)
         await this.readList(page, facts)
@@ -666,7 +694,7 @@ export class MailWeb {
         if (this.jobsWaiting > 0) return 'interrupted'
         const facts = await page.facts()
         if (!facts) return null
-        const { status, unread } = readFacts(box, facts)
+        const { status, unread, folders } = readFacts(box, facts)
         if (status !== 'elsewhere' || page.contents.isLoading()) away = 0
         else away ||= Date.now()
         if (status === 'signed_out' || (away && Date.now() - away > AWAY_MS)) {
@@ -676,7 +704,7 @@ export class MailWeb {
         readySince ||= Date.now()
         // The number can come a moment after the folders.
         const settled = Date.now() - readySince > (unread ? 0 : 2000)
-        return settled ? { status: 'asleep' as const, unread } : null
+        return settled ? { status: 'asleep' as const, unread, folders } : null
       }, until)
       if (found === 'interrupted') return false
       // Someone may have opened it meanwhile; then its own page knows better.
