@@ -73,7 +73,7 @@ export const SECTION_HINTS: Partial<Record<SettingsSection, string>> = {
   handsfree:
     'Do everything by voice: at your computer, on your phone, and with Siri on AirPods and Apple Watch.',
   extras:
-    'AI and GIFs. Optional and off by default: nothing leaves your computer until you add a key.',
+    'Voice messages as text, AI and GIFs. Optional and off by default: nothing leaves your computer until you add a key.',
   system: 'Startup, language, backups and storage.',
 }
 

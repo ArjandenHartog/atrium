@@ -400,6 +400,11 @@ func (s *Service) tell(ctx context.Context, l Lang, chat *model.Chat, msgs []*mo
 
 // content is one message, with a voice message as text when the person wants that.
 func (s *Service) content(ctx context.Context, l Lang, m *model.Message) string {
+	for _, a := range m.Attachments {
+		if a.Voice && a.Transcript != nil && *a.Transcript != "" {
+			return l.say("in een spraakbericht: ", "in a voice message: ") + ended(*a.Transcript)
+		}
+	}
 	if s.Config().AI && s.r.Transcribe != nil {
 		for _, a := range m.Attachments {
 			if !a.Voice || a.ID == "" || a.State != "" {

@@ -133,6 +133,8 @@ export interface Prefs {
   aiUrl: string
   aiModel: string
   transcribeModel: string
+  /** Voice messages get their text by themselves, once the speech model is on this computer. */
+  voiceText: boolean
   /** Language of AI answers. */
   language: string
   /** Language of the interface; a change reloads the window. */
@@ -202,6 +204,7 @@ export const defaultPrefs: Prefs = {
   aiUrl: 'https://api.openai.com/v1',
   aiModel: 'gpt-4o-mini',
   transcribeModel: 'whisper-1',
+  voiceText: true,
   language: 'English',
   uiLanguage: 'system',
 }

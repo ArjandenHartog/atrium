@@ -10,9 +10,13 @@ import (
 	"github.com/IAMichan/atrium/core/internal/model"
 )
 
-// loadDetails fills in what lives in other tables: reactions and poll votes.
+// loadDetails fills in what lives in other tables: reactions, poll votes and the
+// text of voice messages.
 func (s *Store) loadDetails(ctx context.Context, db *sql.DB, msgs []*model.Message) error {
 	if err := s.loadReactions(ctx, db, msgs); err != nil {
+		return err
+	}
+	if err := s.loadTranscripts(ctx, db, msgs); err != nil {
 		return err
 	}
 	for _, m := range msgs {

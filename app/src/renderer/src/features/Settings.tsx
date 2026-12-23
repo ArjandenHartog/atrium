@@ -281,6 +281,18 @@ const INDEX: SettingEntry[] = [
     words: 'global hotkey shortcut keyboard',
   },
   {
+    id: 'speech-model',
+    section: 'extras',
+    title: 'Voice messages as text',
+    words: 'transcribe transcription speech whisper download',
+  },
+  {
+    id: 'voice-text',
+    section: 'extras',
+    title: 'Turn new voice messages into text',
+    words: 'transcribe automatic',
+  },
+  {
     id: 'ai-url',
     section: 'extras',
     title: 'AI service address',

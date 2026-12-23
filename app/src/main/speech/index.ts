@@ -1,0 +1,193 @@
+import { mkdir, rename, rm, stat, statfs } from 'node:fs/promises'
+import { join } from 'node:path'
+import { session, utilityProcess, type UtilityProcess } from 'electron'
+import type { SpeechState } from '../../shared/ipc'
+import { downloadTo } from '../download'
+import { applyProxy } from '../proxy'
+import { fileHash } from '../util/updateFiles'
+import { SAMPLE_RATE } from './decode'
+import {
+  MODEL_BYTES,
+  MODEL_FILES,
+  MODEL_FOLDER,
+  MODEL_URL,
+  isModelUrl,
+  type SpeechReply,
+  type SpeechRequest,
+} from './model'
+
+const FILES = Object.values(MODEL_FILES)
+/** The process that knows the model goes after this long without work, and its memory with it. */
+const IDLE_MS = 60_000
+const MAX_SECONDS = 30 * 60
+/** Stays free on the disk, next to the model. */
+const SPARE_BYTES = 1024 ** 3
+
+/** Speech to text on this computer: the model on disk, and the process that uses it. */
+export class Speech {
+  private state: SpeechState = { status: 'none' }
+  private stopDownload: AbortController | null = null
+  private worker: UtilityProcess | null = null
+  private idle: NodeJS.Timeout | null = null
+  /** One recording at a time: two would be no faster together. */
+  private last: Promise<unknown> = Promise.resolve()
+  private readonly found: Promise<void>
+
+  constructor(
+    private readonly root: string,
+    private readonly changed: (state: SpeechState) => void,
+  ) {
+    this.found = this.look()
+  }
+
+  private get folder(): string {
+    return join(this.root, MODEL_FOLDER)
+  }
+
+  private set(state: SpeechState): void {
+    this.state = state
+    this.changed(state)
+  }
+
+  private async look(): Promise<void> {
+    const sizes = await Promise.all(
+      FILES.map((f) =>
+        stat(join(this.folder, f.name)).then(
+          (s) => s.size === f.size,
+          () => false,
+        ),
+      ),
+    )
+    if (sizes.every(Boolean)) this.set({ status: 'ready' })
+  }
+
+  async getState(): Promise<SpeechState> {
+    await this.found
+    return this.state
+  }
+
+  /** Gets the model. The state says how far it is, and what went wrong. */
+  async download(): Promise<void> {
+    await this.found
+    if (this.state.status === 'ready' || this.stopDownload) return
+    const stop = new AbortController()
+    this.stopDownload = stop
+    const part = `${this.folder}.part`
+    this.set({ status: 'downloading', percent: 0 })
+    try {
+      // Also what an earlier version or a broken download left behind.
+      await rm(this.root, { recursive: true, force: true })
+      await mkdir(part, { recursive: true })
+      const disk = await statfs(part)
+      if (disk.bavail * disk.bsize < MODEL_BYTES + SPARE_BYTES) {
+        throw new Error('There is not enough room on the disk for the speech model.')
+      }
+      await this.fetchAll(part, stop.signal)
+      await rename(part, this.folder)
+      this.set({ status: 'ready' })
+    } catch (error) {
+      await rm(this.root, { recursive: true, force: true }).catch(() => undefined)
+      if (stop.signal.aborted) this.set({ status: 'none' })
+      else {
+        console.warn('Speech model:', error)
+        const known = error instanceof Error && error.message.startsWith('There is not')
+        this.set({
+          status: 'none',
+          error: known
+            ? error.message
+            : 'Could not download the speech model. Check your connection and try again.',
+        })
+      }
+    } finally {
+      this.stopDownload = null
+    }
+  }
+
+  private async fetchAll(part: string, signal: AbortSignal): Promise<void> {
+    const ses = session.fromPartition('speech-model', { cache: false })
+    ses.webRequest.onBeforeRequest((details, callback) => {
+      callback({ cancel: !isModelUrl(details.url) })
+    })
+    await applyProxy(ses)
+    let before = 0
+    for (const f of FILES) {
+      const file = join(part, f.name)
+      await downloadTo(ses, `${MODEL_URL}/${f.name}`, {
+        file,
+        limit: f.size,
+        signal,
+        progress: (bytes) => {
+          const percent = Math.floor(((before + bytes) / MODEL_BYTES) * 100)
+          if (this.state.status === 'downloading' && percent > this.state.percent) {
+            this.set({ status: 'downloading', percent })
+          }
+        },
+      })
+      if ((await fileHash(file, 'sha256', 'hex')) !== f.sha256) {
+        throw new Error(`${f.name} is not the file it should be.`)
+      }
+      if (signal.aborted) throw new Error('The download was stopped.')
+      before += f.size
+    }
+  }
+
+  /** Stops a download, or removes the model. */
+  async remove(): Promise<void> {
+    await this.found
+    if (this.stopDownload) return this.stopDownload.abort()
+    this.stop()
+    await rm(this.root, { recursive: true, force: true })
+    this.set({ status: 'none' })
+  }
+
+  transcribe(samples: unknown): Promise<string> {
+    if (!(samples instanceof Float32Array)) throw new Error('Could not read this voice message.')
+    if (samples.length > MAX_SECONDS * SAMPLE_RATE) {
+      throw new Error('This recording is longer than half an hour.')
+    }
+    const job = this.last.then(() => this.run(samples))
+    this.last = job.catch(() => undefined)
+    return job
+  }
+
+  private async run(samples: Float32Array): Promise<string> {
+    if ((await this.getState()).status !== 'ready') {
+      throw new Error('Download the speech model in Settings first.')
+    }
+    if (this.idle) clearTimeout(this.idle)
+    const worker = (this.worker ??= this.start())
+    try {
+      return await new Promise<string>((resolve, reject) => {
+        const gone = (): void => reject(new Error('Could not turn this into text.'))
+        worker.once('exit', gone)
+        worker.once('message', (reply: SpeechReply) => {
+          worker.off('exit', gone)
+          if ('text' in reply) return resolve(reply.text)
+          console.warn('Speech:', reply.error)
+          this.stop()
+          gone()
+        })
+        worker.postMessage({ folder: this.folder, samples } satisfies SpeechRequest)
+      })
+    } finally {
+      this.idle = setTimeout(() => this.stop(), IDLE_MS)
+    }
+  }
+
+  private start(): UtilityProcess {
+    const worker = utilityProcess.fork(join(__dirname, 'speech.js'), [], {
+      serviceName: 'Atrium speech',
+    })
+    worker.once('exit', () => {
+      if (this.worker === worker) this.worker = null
+    })
+    return worker
+  }
+
+  stop(): void {
+    if (this.idle) clearTimeout(this.idle)
+    this.idle = null
+    this.worker?.kill()
+    this.worker = null
+  }
+}

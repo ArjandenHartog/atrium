@@ -93,6 +93,12 @@ export interface AiTranscribeParams {
   mediaUrl: string
 }
 
+/** The model that turns speech into text on this computer. */
+export type SpeechState =
+  | { status: 'none'; error?: string }
+  | { status: 'downloading'; percent: number }
+  | { status: 'ready' }
+
 /** Something that was just said, to turn into text. */
 export interface AiHearParams {
   baseUrl: string
@@ -264,6 +270,14 @@ export interface AtriumBridge {
   setSecret(name: SecretName, value: string, address?: string): Promise<void>
   aiChat(params: AiChatParams): Promise<string>
   aiTranscribe(params: AiTranscribeParams): Promise<string>
+  getSpeechState(): Promise<SpeechState>
+  onSpeechState(listener: (state: SpeechState) => void): () => void
+  /** Gets the speech model. How it goes is in the state. */
+  downloadSpeech(): Promise<void>
+  /** Stops a download, or removes the model from this computer. */
+  removeSpeech(): Promise<void>
+  /** Turns speech into text on this computer: one channel, 16,000 samples per second. */
+  transcribeHere(samples: Float32Array): Promise<string>
   /** Turns something that was said into text. */
   aiHear(params: AiHearParams): Promise<string>
   /** Keeps this window awake for hands-free. False when another app has the key to talk. */
@@ -351,6 +365,11 @@ export const IPC = {
   setSecret: 'atrium:set-secret',
   aiChat: 'atrium:ai-chat',
   aiTranscribe: 'atrium:ai-transcribe',
+  getSpeechState: 'atrium:get-speech-state',
+  speechState: 'atrium:speech-state',
+  downloadSpeech: 'atrium:download-speech',
+  removeSpeech: 'atrium:remove-speech',
+  transcribeHere: 'atrium:transcribe-here',
   aiHear: 'atrium:ai-hear',
   setHandsfree: 'atrium:set-handsfree',
   talk: 'atrium:talk',

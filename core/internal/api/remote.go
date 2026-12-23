@@ -67,6 +67,7 @@ var remoteRoutes = map[string]bool{
 	"POST /v1/messages/{id}/vote":                true,
 	"POST /v1/messages/{id}/refresh":             true,
 	"POST /v1/messages/{id}/retry-media":         true,
+	"PUT /v1/messages/{id}/transcripts/{media}":  true,
 	"POST /v1/messages/{id}/forward":             true,
 	"PUT /v1/messages/{id}/bookmark":             true,
 	"DELETE /v1/messages/{id}/bookmark":          true,

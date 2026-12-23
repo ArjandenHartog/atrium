@@ -249,6 +249,7 @@ const APP: Record<AppName, Setting<any>> = {
   linkPreviews: onOff('Show a preview of links in messages.'),
   aiModel: words('The model for summaries and translations.', 100),
   transcribeModel: words('The model that turns voice messages into text.', 100),
+  voiceText: onOff('Turn new voice messages into text, with the speech model on this computer.'),
   language: words('The language of summaries and translations, such as English.', 40),
   uiLanguage: oneOf('The language of Atrium. A change reloads the window.', 'system', 'en', 'nl'),
 }

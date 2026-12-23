@@ -8,6 +8,7 @@ import { useNow } from '@/hooks/useNow'
 import type { Conversation } from '@/lib/merge'
 import { isPhone } from '@/lib/screen'
 import { formatRelative } from '@/lib/time'
+import { wordsOf } from '@/lib/voiceText'
 import { useStore } from '@/store'
 import { PanelShell } from './SidePanel'
 import { searchWords, Snippet } from './Snippet'
@@ -157,7 +158,7 @@ export function FindPanel({ conversation }: { conversation: Conversation }) {
                 <span>{formatRelative(hit.timestamp, now)}</span>
               </span>
               <span className="hit-text">
-                <Snippet text={hit.text || 'Attachment'} words={words} />
+                <Snippet text={wordsOf(hit) || 'Attachment'} words={words} />
               </span>
             </button>
           </li>

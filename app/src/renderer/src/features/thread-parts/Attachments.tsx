@@ -344,7 +344,7 @@ function NotDownloaded({ attachment: a, message }: { attachment: Attachment; mes
 }
 
 /** Everything attached to a message, in the order people expect: stickers, media, audio, files. */
-export function AttachmentList({ message }: { message: Message }) {
+export function AttachmentList({ message, open }: { message: Message; open: boolean }) {
   const missing = message.attachments.filter((a) => a.state)
   const list = message.attachments.filter((a) => !a.state)
   const stickers = list.filter((a) => a.kind === 'sticker')
@@ -372,7 +372,9 @@ export function AttachmentList({ message }: { message: Message }) {
         <div key={a.id} className="bubble audio-bubble">
           <VoicePlayer
             src={srcOf(a)}
-            mediaPath={a.url.startsWith('blob:') ? undefined : a.url}
+            message={a.url.startsWith('blob:') ? undefined : message}
+            attachment={a}
+            open={open}
             waveform={a.waveform}
             durationMs={a.duration_ms}
             label={a.voice ? 'Voice message' : displayName(a.name) || 'Audio'}

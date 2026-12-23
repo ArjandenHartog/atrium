@@ -25,6 +25,7 @@ import { applyEvent, applyEvents, indexById } from './reducers'
 import { conversationKeyOfChat } from './selectors'
 import { answerAgentApp } from './agentApp'
 import { useHands } from '@/lib/handsfree'
+import { autoText } from '@/lib/voiceText'
 import { isWebVersion } from '@/lib/web'
 import type { Get, Set } from './slice'
 import type { Actions } from './types'
@@ -407,6 +408,7 @@ export function createConnectionActions(set: Set, get: Get): ConnectionActions {
           })
         }
       }
+      if (event.type === 'message.upserted') autoText(event.data as Message)
       if (event.type === 'message.upserted') queuedIds.add((event.data as Message).id)
       if (loadsInFlight > 0) duringLoad.push(event)
       enqueue(event)

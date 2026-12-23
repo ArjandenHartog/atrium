@@ -24,6 +24,7 @@ import { openEvent } from './calendar'
 import { saveMedia } from './saveMedia'
 import { t3Files, t3Installed, t3Open, t3Threads } from './t3code'
 import { isSecretName, type Secrets } from './secrets'
+import type { Speech } from './speech'
 import { confirmationFor } from './util/confirmChange'
 import { originForKey } from './util/keyOrigin'
 import { parsePatch } from './util/settings'
@@ -37,6 +38,7 @@ export interface IpcDeps {
   windows: Windows
   desktop: DesktopSettingsStore
   secrets: Secrets
+  speech: Speech
   updates: Updates
   mailWeb: MailWeb
   mailto: Mailto
@@ -87,7 +89,7 @@ function isInFront(win: BrowserWindow | null): boolean {
 }
 
 export function registerIpc(deps: IpcDeps): void {
-  const { core, windows, desktop, secrets, updates, mailWeb, mailto, origins } = deps
+  const { core, windows, desktop, secrets, speech, updates, mailWeb, mailto, origins } = deps
 
   function handle<A extends unknown[], R>(
     channel: string,
@@ -195,6 +197,10 @@ export function registerIpc(deps: IpcDeps): void {
   handle(IPC.aiTranscribe, (_event, params: unknown) =>
     aiTranscribe(secrets, params as Parameters<typeof aiTranscribe>[1], readyConnection(core)),
   )
+  handle(IPC.getSpeechState, () => speech.getState())
+  handle(IPC.downloadSpeech, () => speech.download())
+  handle(IPC.removeSpeech, () => speech.remove())
+  handle(IPC.transcribeHere, (_event, samples: unknown) => speech.transcribe(samples))
   handle(IPC.aiHear, (_event, params: unknown) =>
     aiHear(secrets, params as Parameters<typeof aiHear>[1]),
   )

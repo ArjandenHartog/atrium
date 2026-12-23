@@ -1,8 +1,18 @@
 import { Pause, Play, TextQuote } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
-import { transcribe } from '@/lib/ai'
-import { getClient } from '@/api/session'
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent,
+  type ReactNode,
+} from 'react'
+import type { Attachment, Message } from '@/api/types'
+import { td } from '@/lib/i18n'
+import { autoText, jobKey, makeText, useVoiceText } from '@/lib/voiceText'
 import { useStore } from '@/store'
+import { Foldable } from './Foldable'
 import { clamp, formatDuration } from './format'
 import { useSecret } from './hooks'
 
@@ -26,22 +36,24 @@ export function barsOf(waveform: number[] | undefined): number[] {
 
 interface Props {
   src: string
-  /** Core media URL, when the audio can be turned into text. */
-  mediaPath?: string
   waveform?: number[]
   durationMs?: number
   label?: string
-  /** Show the transcribe button. */
-  canTranscribe?: boolean
+  /** The message it is in, when it can be turned into text. */
+  message?: Message
+  attachment?: Attachment
+  /** Shows all of a long text, for a search hit. */
+  open?: boolean
 }
 
 export function VoicePlayer({
   src,
-  mediaPath,
   waveform,
   durationMs,
   label = 'Voice message',
-  canTranscribe = true,
+  message,
+  attachment,
+  open = false,
 }: Props) {
   const audio = useRef<HTMLAudioElement>(null)
   const track = useRef<HTMLDivElement>(null)
@@ -49,8 +61,6 @@ export function VoicePlayer({
   const [time, setTime] = useState(0)
   const [length, setLength] = useState(durationMs ? durationMs / 1000 : 0)
   const [speed, setSpeed] = useState(0)
-  const [text, setText] = useState<{ state: 'busy' | 'done' | 'error'; value: string } | null>(null)
-  const aiReady = useSecret('ai', canTranscribe && !!mediaPath)
   const bars = useMemo(() => barsOf(waveform), [waveform])
   const progress = length > 0 ? clamp(time / length, 0, 1) : 0
 
@@ -103,23 +113,7 @@ export function VoicePlayer({
     if (audio.current) audio.current.playbackRate = SPEEDS[next] ?? 1
   }
 
-  const makeText = (): void => {
-    if (!mediaPath) return
-    if (text) {
-      setText(null)
-      return
-    }
-    setText({ state: 'busy', value: '' })
-    transcribe(getClient().mediaUrl(mediaPath)).then(
-      (value) => setText({ state: 'done', value: value.trim() || 'No speech found.' }),
-      (error: unknown) =>
-        setText({
-          state: 'error',
-          value: error instanceof Error ? error.message : 'Could not turn this into text.',
-        }),
-    )
-  }
-
+  const text = useText(message, attachment, open)
   const shown = on || time > 0 ? time : length
 
   return (
@@ -190,27 +184,72 @@ export function VoicePlayer({
         >
           {SPEEDS[speed]}x
         </button>
-        {aiReady && (
-          <button
-            type="button"
-            className="voice-speed"
-            aria-label={text ? 'Hide text' : 'Turn into text'}
-            aria-pressed={!!text}
-            title="Turn into text"
-            onClick={makeText}
-          >
-            <TextQuote size={14} />
-          </button>
-        )}
+        {text.button}
       </div>
-      {text && (
-        <p
-          className={`voice-text ${text.state}`}
-          role={text.state === 'error' ? 'alert' : undefined}
-        >
-          {text.state === 'busy' ? 'Listening…' : text.value}
-        </p>
-      )}
+      {text.shown}
     </div>
   )
+}
+
+/** What is said in a voice message: the button that asks for it, and the text under the player. */
+function useText(
+  message: Message | undefined,
+  a: Attachment | undefined,
+  open: boolean,
+): { button: ReactNode; shown: ReactNode } {
+  const [hidden, setHidden] = useState(false)
+  const job = useVoiceText((s) => (message && a ? s.jobs[jobKey(message, a)] : undefined))
+  const here = useVoiceText((s) => s.model.status === 'ready')
+  const service = useSecret('ai', !!message)
+  const said = a?.transcript ?? (job?.state === 'done' ? job.text : undefined)
+
+  useEffect(() => {
+    // One that came in while Atrium was closed.
+    if (message && here) autoText(message)
+  }, [message, here])
+
+  if (!message || !a) return { button: null, shown: null }
+  const has = said !== undefined
+  const busy = !has && job?.state === 'busy'
+  const press = (): void => {
+    if (has) return setHidden(!hidden)
+    if (here || service) return void makeText(message, a)
+    const { showToast, openSettings } = useStore.getState()
+    showToast('Voice messages as text need a speech model first', {
+      action: { label: 'Set up', run: () => openSettings('extras') },
+    })
+  }
+  const visible = has && !hidden
+  const button = (has || here || service || !!window.atrium) && (
+    <button
+      type="button"
+      className="voice-speed"
+      aria-label={visible ? 'Hide text' : has ? 'Show text' : 'Turn into text'}
+      aria-pressed={visible}
+      title={visible ? 'Hide text' : has ? 'Show text' : 'Turn into text'}
+      disabled={busy}
+      onClick={press}
+    >
+      <TextQuote size={14} />
+    </button>
+  )
+  let shown: ReactNode = null
+  if (busy) shown = <p className="voice-text busy">Listening…</p>
+  else if (visible && !said) shown = <p className="voice-text busy">No speech found.</p>
+  else if (visible) {
+    shown = (
+      <div className="voice-text">
+        <Foldable id={jobKey(message, a)} text={said} open={open}>
+          {said}
+        </Foldable>
+      </div>
+    )
+  } else if (!has && job?.state === 'error') {
+    shown = (
+      <p className="voice-text error" role="alert">
+        {td(job.error)}
+      </p>
+    )
+  }
+  return { button, shown }
 }

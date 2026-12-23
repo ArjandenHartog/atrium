@@ -171,6 +171,8 @@ export interface Attachment {
   voice?: boolean
   /** Loudness per bar, 0 to 1024. */
   waveform?: number[]
+  /** What is said in it, once it was turned into text; empty when nobody speaks. */
+  transcript?: string
   /** Relative ("/v1/media/<id>"); resolve with the client's `mediaUrl`. */
   url: string
   /**

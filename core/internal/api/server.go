@@ -223,6 +223,7 @@ func (s *Server) routes() *http.ServeMux {
 	route("POST /v1/messages/{id}/vote", s.vote)
 	route("POST /v1/messages/{id}/refresh", s.refreshPoll)
 	route("POST /v1/messages/{id}/retry-media", s.retryMedia)
+	route("PUT /v1/messages/{id}/transcripts/{media}", s.setTranscript)
 	route("POST /v1/messages/{id}/forward", s.forward)
 	route("PUT /v1/messages/{id}/bookmark", s.bookmark)
 	route("DELETE /v1/messages/{id}/bookmark", s.bookmark)

@@ -256,11 +256,12 @@ All send routes return the new `Message`, first with `status: "pending"`. The fi
 | `POST /v1/messages/{id}/refresh` | | The `Message`, with fresh poll results. |
 | `PUT /v1/messages/{id}/bookmark` | | The `Message`, with `bookmarked_at`. |
 | `DELETE /v1/messages/{id}/bookmark` | | The `Message`, without it. |
+| `PUT /v1/messages/{id}/transcripts/{media}` | `{text}` | The `Message`, with this text as `transcript` of the attachment with id `media`. The app makes the text, the core keeps it and finds it in search. Empty when nobody speaks. `404` when the message has no such recording. |
 | `GET /v1/bookmarks` | | List of bookmarked `Message`. |
 
 A `Message` has `id`, `chat_id`, `account_id`, `network`, `sender: {id, name, is_me, avatar_url?}`, `timestamp`, `kind` (`text`, `media`, `poll`, `location`, `contact`, `view_once`, `notice` or `system`), `text`, `html?`, `attachments`, `reply_to?`, `reactions` (each with `people`: who reacted), `edited_at?`, `deleted?`, `status` (`pending`, `sent`, `delivered`, `read` or `failed`), `error?`, `client_txn_id?`, `poll?`, `location?`, `previews?`, `thread_root?`, `thread_count?` and `bookmarked_at?`. Search and bookmark results also carry `chat_title`.
 
-An `Attachment` is `{id, kind: "image" | "video" | "audio" | "file" | "sticker", mime, name, size?, width?, height?, duration_ms?, voice?, waveform?, url, state?, retry_ref?}`. `state` is left out for a stored file. Otherwise `id` and `url` are empty: `"queued"` comes in soon, `"on_demand"` is over 25 MB and waits until it is asked for, `"failed"` could not be fetched, `"too_large"` and `"low_disk"` were refused. `retry_ref` goes to `POST /v1/messages/{id}/retry-media`. Only WhatsApp has the first three; other networks download everything at once.
+An `Attachment` is `{id, kind: "image" | "video" | "audio" | "file" | "sticker", mime, name, size?, width?, height?, duration_ms?, voice?, waveform?, transcript?, url, state?, retry_ref?}`. `transcript` is what is said in a recording, once it was turned into text. `state` is left out for a stored file. Otherwise `id` and `url` are empty: `"queued"` comes in soon, `"on_demand"` is over 25 MB and waits until it is asked for, `"failed"` could not be fetched, `"too_large"` and `"low_disk"` were refused. `retry_ref` goes to `POST /v1/messages/{id}/retry-media`. Only WhatsApp has the first three; other networks download everything at once.
 
 ### Media
 
@@ -287,7 +288,7 @@ A contact is one person, merged across networks: `{id, display_name, avatar_url?
 | `POST /v1/contacts/{id}/unmerge` | `{account_id?, remote_id}` | `{contact, split}`: what is left and the new contact. |
 | `GET /v1/contacts/suggestions` | | List of `{id, contact_ids: [a, b], reason}`. |
 | `POST /v1/contacts/suggestions/{id}/dismiss` | | `204`. |
-| `GET /v1/search` | query `q`, `limit` (default 30, at most 100), `chat_ids` | `{chats, contacts, messages}`. |
+| `GET /v1/search` | query `q`, `limit` (default 30, at most 100), `chat_ids` | `{chats, contacts, messages}`. Messages are also found by what is said in their voice messages. |
 
 Search reads filters from `q`: `from:sanne`, `in:whatsapp`, `has:photo` (also `video`, `audio`, `file`, `link`), `before:2026-01-31` and `after:2026-01-31`. Put values with spaces in double quotes. Anything else is plain text. With `chat_ids` (at most 20) only messages of those chats are searched and `chats` and `contacts` are empty.
 

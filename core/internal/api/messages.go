@@ -259,6 +259,23 @@ func (s *Server) getMessage(_ http.ResponseWriter, r *http.Request) (any, error)
 	return s.Store.GetMessage(r.Context(), r.PathValue("id"))
 }
 
+// maxTranscript is far more than fits in the longest recording the app turns into text.
+const maxTranscript = 200_000
+
+// setTranscript keeps the text the app made of a voice message.
+func (s *Server) setTranscript(w http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct {
+		Text string `json:"text"`
+	}
+	if err := decode(w, r, &in); err != nil {
+		return nil, err
+	}
+	if len(in.Text) > maxTranscript {
+		return nil, badRequest("This text is too long")
+	}
+	return s.Store.SetTranscript(r.Context(), r.PathValue("id"), r.PathValue("media"), strings.TrimSpace(in.Text))
+}
+
 func (s *Server) thread(_ http.ResponseWriter, r *http.Request) (any, error) {
 	return s.Store.Thread(r.Context(), r.PathValue("id"))
 }

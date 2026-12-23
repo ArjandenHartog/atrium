@@ -345,7 +345,12 @@ export const MessageRow = memo(function MessageRow(props: MessageRowProps) {
         <div className="msg-line">
           <div className="msg-content">
             <ForwardedLabel message={m} />
-            {!m.deleted && (album ? <Album messages={album} /> : <AttachmentList message={m} />)}
+            {!m.deleted &&
+              (album ? (
+                <Album messages={album} />
+              ) : (
+                <AttachmentList message={m} open={highlighted} />
+              ))}
             <ContactCards message={m} />
             <ViewOnceCard message={m} />
             {!m.deleted && m.location && <LocationCard location={m.location} />}
@@ -362,7 +367,7 @@ export const MessageRow = memo(function MessageRow(props: MessageRowProps) {
                     <Ban size={13} aria-hidden="true" /> Message deleted
                   </>
                 ) : (
-                  <Foldable message={m} open={highlighted}>
+                  <Foldable id={m.id} text={m.text} open={highlighted}>
                     {content}
                   </Foldable>
                 )}
