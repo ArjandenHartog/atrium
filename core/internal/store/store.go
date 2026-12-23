@@ -156,7 +156,8 @@ func (s *Store) Close() error {
 // read_times says when someone read the messages after after_ts up to and including up_to.
 //
 // history_ends lists the chats whose very first message is here. core_state holds what the core
-// itself has to remember, such as an import that goes on after a restart.
+// itself has to remember, such as an import that goes on after a restart. transcripts is what is
+// said in voice messages, with a search index like that of the messages.
 const extraTables = `
 CREATE TABLE IF NOT EXISTS read_times (
 	chat_id   TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
@@ -172,7 +173,27 @@ CREATE TABLE IF NOT EXISTS history_ends (
 CREATE TABLE IF NOT EXISTS core_state (
 	name  TEXT PRIMARY KEY,
 	value TEXT NOT NULL
-) WITHOUT ROWID;`
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS transcripts (
+	id         INTEGER PRIMARY KEY,
+	message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+	media_id   TEXT NOT NULL,
+	text       TEXT NOT NULL,
+	UNIQUE (message_id, media_id)
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS transcripts_fts USING fts5(
+	text, content='transcripts', content_rowid='id', tokenize='unicode61 remove_diacritics 2'
+);
+CREATE TRIGGER IF NOT EXISTS transcripts_ai AFTER INSERT ON transcripts BEGIN
+	INSERT INTO transcripts_fts(rowid, text) VALUES (new.id, new.text);
+END;
+CREATE TRIGGER IF NOT EXISTS transcripts_ad AFTER DELETE ON transcripts BEGIN
+	INSERT INTO transcripts_fts(transcripts_fts, rowid, text) VALUES ('delete', old.id, old.text);
+END;
+CREATE TRIGGER IF NOT EXISTS transcripts_au AFTER UPDATE OF text ON transcripts BEGIN
+	INSERT INTO transcripts_fts(transcripts_fts, rowid, text) VALUES ('delete', old.id, old.text);
+	INSERT INTO transcripts_fts(rowid, text) VALUES (new.id, new.text);
+END;`
 
 // slowIndexes are built after start: on a database with hundreds of
 // thousands of messages each takes seconds, which must not delay the API.

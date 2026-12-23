@@ -254,9 +254,11 @@ type Attachment struct {
 	Height     int    `json:"height,omitempty"`
 	DurationMS int    `json:"duration_ms,omitempty"`
 	// Voice marks a recorded voice message; Waveform is 0 to 1024 per bar.
-	Voice    bool   `json:"voice,omitempty"`
-	Waveform []int  `json:"waveform,omitempty"`
-	URL      string `json:"url"`
+	Voice    bool  `json:"voice,omitempty"`
+	Waveform []int `json:"waveform,omitempty"`
+	// Transcript is what is said in it, once the app turned it into text; empty when nobody speaks.
+	Transcript *string `json:"transcript,omitempty"`
+	URL        string  `json:"url"`
 	// State is empty for a file that is stored, or says why it is not, see the Media constants.
 	// RetryRef asks for the file, see POST /v1/messages/{id}/retry-media.
 	State    string `json:"state,omitempty"`

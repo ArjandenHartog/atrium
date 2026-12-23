@@ -372,7 +372,7 @@ func (s *Store) InsertMessage(ctx context.Context, n NewMessage) (*model.Message
 func stripURLs(in []model.Attachment) []model.Attachment {
 	out := make([]model.Attachment, len(in))
 	for i, a := range in {
-		a.URL = ""
+		a.URL, a.Transcript = "", nil
 		out[i] = a
 	}
 	return out
@@ -413,7 +413,7 @@ func (s *Store) MarkMessageDeleted(ctx context.Context, id string) (*model.Messa
 	if n, _ := res.RowsAffected(); n == 0 {
 		return nil, ErrNotFound
 	}
-	for _, table := range []string{"reactions", "message_edits", "poll_votes"} {
+	for _, table := range []string{"reactions", "message_edits", "poll_votes", "transcripts"} {
 		if _, err = s.w.ExecContext(ctx, `DELETE FROM `+table+` WHERE message_id = ?`, id); err != nil {
 			return nil, err
 		}

@@ -308,6 +308,9 @@ export function createHttpClient(
     vote: (id: string, answers: string[]) => post<Message>(message(id, '/vote'), { answers }),
     refreshPoll: (id: string) => post<Message>(message(id, '/refresh')),
     retryMedia: (id: string, ref: string) => post<Message>(message(id, '/retry-media'), { ref }),
+    /** Keeps what is said in a recording; empty when nobody speaks. */
+    setTranscript: (id: string, mediaId: string, text: string) =>
+      put<Message>(message(id, `/transcripts/${enc(mediaId)}`), { text }),
     forward: (id: string, chatId: string, clientTxnId: string) =>
       post<Message>(message(id, '/forward'), { chat_id: chatId, client_txn_id: clientTxnId }),
     editMessage: (id: string, text: string) => patch<Message>(message(id), { text }),

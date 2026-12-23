@@ -122,6 +122,11 @@ touching an Atrium you use, build with another `appId` and `productName`: an ins
   itself. Shortcuts and start at login stay one click.
 - **Window size and place** (`window-state.json`), checked against the screens that are connected.
 
+- **The speech model** (`speech/`): downloaded from Hugging Face after a click, at a fixed revision and with a
+  fixed SHA-256 for each file (`src/main/speech/model.ts`). It runs in a process of its own
+  (`src/main/speech/worker.ts`, onnxruntime as WebAssembly, no GPU), which ends after a minute without
+  work because the model takes about 2 GB of memory. The page only decodes the sound.
+
 ## Security
 
 The page runs with `contextIsolation`, `sandbox` and a strict content security policy. Every IPC

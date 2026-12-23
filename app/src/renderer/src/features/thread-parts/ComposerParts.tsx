@@ -355,7 +355,6 @@ export function RecordingBar(props: {
                 src={url}
                 waveform={recording.waveform}
                 durationMs={recording.durationMs}
-                canTranscribe={false}
               />
             </div>
             <button type="button" className="send" aria-label="Send voice message" onClick={onSend}>

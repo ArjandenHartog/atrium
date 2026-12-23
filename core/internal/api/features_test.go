@@ -82,6 +82,22 @@ func TestDemoShowsEveryKindOfMessage(t *testing.T) {
 	}
 }
 
+func TestTranscripts(t *testing.T) {
+	ts := serve(t)
+	hasVoice := func(m model.Message) bool { return len(m.Attachments) > 0 && m.Attachments[0].Voice }
+	voice := find(t, messages(t, ts, chatNamed(t, ts, "Emma Clarke").ID), "a voice message", hasVoice)
+	var m model.Message
+	call(t, ts, "PUT", "/v1/messages/"+voice.ID+"/transcripts/"+voice.Attachments[0].ID, map[string]string{"text": " See you at the lighthouse. "}, &m)
+	if m.Attachments[0].Transcript == nil || *m.Attachments[0].Transcript != "See you at the lighthouse." {
+		t.Fatalf("unexpected attachment: %+v", m.Attachments[0])
+	}
+	var hits struct{ Messages []model.Message }
+	call(t, ts, "GET", "/v1/search?q=lighthouse", nil, &hits)
+	if len(hits.Messages) != 1 || hits.Messages[0].ID != voice.ID {
+		t.Errorf("unexpected hits: %+v", hits.Messages)
+	}
+}
+
 func TestPolls(t *testing.T) {
 	ts := serve(t)
 	chat := chatNamed(t, ts, "Sunday football")

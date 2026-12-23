@@ -61,6 +61,7 @@ App (Node)
   qrcode                                       MIT
   lucide-react (icons)                         ISC
   emojibase-data (emoji data)                  MIT
+  onnxruntime-web (runs the speech model)      MIT
   Inter, via @fontsource-variable/inter        SIL Open Font License 1.1
   Instrument Sans, via @fontsource-variable/instrument-sans  SIL Open Font License 1.1
   JetBrains Mono, via @fontsource-variable/jetbrains-mono    SIL Open Font License 1.1
@@ -68,6 +69,11 @@ App (Node)
     Paths from Simple Icons                    CC0-1.0
     LinkedIn and Slack marks do not come from Simple Icons; see logos.ts
     Microsoft Teams colour icon                by Microsoft, via Wikimedia Commons
+
+Downloaded by the app when you ask for it, not shipped with it
+
+  Parakeet TDT 0.6b v3 (speech model) by NVIDIA, converted to ONNX by istupakov
+                                               CC-BY-4.0
 
 Build and test tools (Vite, electron-vite, electron-builder, Vitest, TypeScript,
 ESLint, Prettier and their dependencies) are used to build Atrium but are not

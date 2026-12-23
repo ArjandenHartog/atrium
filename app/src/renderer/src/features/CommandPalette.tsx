@@ -14,6 +14,7 @@ import { isTouch } from '@/lib/screen'
 import { isStatusChat } from '@/lib/status'
 import { formatRelative, formatWake } from '@/lib/time'
 import { parseWhen } from '@/lib/when'
+import { wordsOf } from '@/lib/voiceText'
 import { useStore } from '@/store'
 import { useAiReady } from './chatActions'
 import {
@@ -525,7 +526,7 @@ export function CommandPalette() {
               {m.chat_title && m.chat_title !== m.sender.name && ` in ${m.chat_title}`}
             </span>
             <span className="truncate">
-              <Snippet text={m.text || 'Attachment'} words={words} />
+              <Snippet text={wordsOf(m) || 'Attachment'} words={words} />
             </span>
           </span>
           <span className="palette-hint">{formatRelative(m.timestamp, now)}</span>

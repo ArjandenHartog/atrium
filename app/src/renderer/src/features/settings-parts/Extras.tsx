@@ -2,8 +2,10 @@ import { Check } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { SecretName } from '@shared/ipc'
 import { askAi } from '@/lib/ai'
+import { td } from '@/lib/i18n'
+import { useVoiceText } from '@/lib/voiceText'
 import { useStore } from '@/store'
-import { Group, Problem, Row, TextSetting, hasBridge } from './kit'
+import { Group, Problem, Row, Switch, TextSetting, hasBridge } from './kit'
 
 function SecretRow({
   id,
@@ -100,6 +102,56 @@ const checkUrl = (v: string): string | null => {
   }
 }
 
+/** Voice messages as text, made on this computer. */
+function VoiceTextGroup() {
+  const model = useVoiceText((s) => s.model)
+  const on = useStore((s) => s.prefs.voiceText)
+  if (!hasBridge('downloadSpeech')) return null
+  const busy = model.status === 'downloading'
+  return (
+    <Group
+      title="Voice messages as text"
+      hint="Read a voice message instead of playing it, and find it in search. It happens on this computer: the recording goes nowhere."
+    >
+      <Row
+        id="speech-model"
+        title="Speech model"
+        hint={
+          model.status === 'ready'
+            ? 'On this computer. It uses about 2 GB of memory while it works, and gives it back a minute later.'
+            : 'A download of 660 MB, once. It knows 25 European languages, such as Dutch and English, and hears which one is spoken.'
+        }
+      >
+        {busy && (
+          <span className="secret-state" aria-live="off">{`Downloading: ${model.percent}%`}</span>
+        )}
+        {model.status === 'none' ? (
+          <button
+            type="button"
+            className="btn primary"
+            onClick={() => void window.atrium?.downloadSpeech()}
+          >
+            Download
+          </button>
+        ) : (
+          <button type="button" className="btn" onClick={() => void window.atrium?.removeSpeech()}>
+            {busy ? 'Cancel' : 'Remove'}
+          </button>
+        )}
+      </Row>
+      {model.status === 'none' && model.error && <Problem text={td(model.error)} />}
+      <Switch
+        id="voice-text"
+        title="Turn new voice messages into text"
+        hint="As soon as they come in. For older ones, press the button next to the recording."
+        checked={on}
+        disabled={model.status !== 'ready'}
+        onChange={(v) => useStore.getState().setPref('voiceText', v)}
+      />
+    </Group>
+  )
+}
+
 export function ExtrasSettings() {
   const prefs = useStore((s) => s.prefs)
   const { setPref } = useStore.getState()
@@ -126,6 +178,7 @@ export function ExtrasSettings() {
 
   return (
     <>
+      <VoiceTextGroup />
       <Group
         title="AI help"
         hint="Summarise a chat, translate a message and turn voice messages into text. It uses a service you choose, with your own key."
@@ -149,7 +202,7 @@ export function ExtrasSettings() {
         <TextSetting
           id="ai-transcribe"
           title="Voice message model"
-          hint="Used to turn voice messages into text."
+          hint="Used to turn speech into text for hands-free, and voice messages when the speech model above is not on this computer."
           value={prefs.transcribeModel}
           validate={(v) => (v ? null : 'Enter a model name.')}
           onCommit={(v) => setPref('transcribeModel', v)}

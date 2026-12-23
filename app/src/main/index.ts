@@ -15,6 +15,7 @@ import { Secrets } from './secrets'
 import { hardenDefaultSession } from './security'
 import { SnapchatHost } from './snapchat/host'
 import { TrayIcon } from './tray'
+import { Speech } from './speech'
 import { Updates, installerBusyNow } from './update'
 import { passwordStore } from './util/linux'
 import { Windows } from './windows'
@@ -74,6 +75,10 @@ const updates = new Updates({
   changed: (state) => windows.broadcast(IPC.updateState, state),
 })
 
+const speech = new Speech(join(app.getPath('userData'), 'speech'), (state) =>
+  windows.broadcast(IPC.speechState, state),
+)
+
 const mailWeb = new MailWeb({
   mainWindow: () => windows.mainWindow,
   changed: (state) => {
@@ -126,6 +131,7 @@ if (installerBusyNow()) {
       windows,
       desktop,
       secrets: new Secrets(),
+      speech,
       updates,
       mailWeb,
       mailto,
@@ -156,6 +162,7 @@ if (installerBusyNow()) {
       return
     }
     snapchat.stop()
+    speech.stop()
     void core.stop()
   })
   app.on('will-quit', () => globalShortcut.unregisterAll())

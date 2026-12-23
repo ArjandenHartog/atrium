@@ -37,9 +37,9 @@ export async function doForAgent(call: AgentAppCall, get: Get, set: Set): Promis
     }
 
     case 'voice.transcribe': {
-      const { transcribe } = await import('@/lib/ai')
+      const { textOf } = await import('@/lib/voiceText')
       return {
-        text: await transcribe(
+        text: await textOf(
           getClient().mediaUrl(`/v1/media/${encodeURIComponent(String(data.media_id ?? ''))}`),
         ),
       }

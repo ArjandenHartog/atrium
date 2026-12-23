@@ -3,7 +3,6 @@ import { execFile, execFileSync } from 'node:child_process'
 import {
   accessSync,
   constants,
-  createWriteStream,
   existsSync,
   mkdtempSync,
   readFileSync,
@@ -13,11 +12,12 @@ import {
 import { rm } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { promisify } from 'node:util'
-import { app, net, session, shell, type Session } from 'electron'
+import { app, session, shell, type Session } from 'electron'
 import type { AppUpdater, NsisUpdater } from 'electron-updater'
 import { REPO_URL } from '../shared/repo'
 import type { UpdateState } from '../shared/ipc'
 import type { CoreSupervisor } from './core'
+import { downloadTo, userAgent, type DownloadOptions } from './download'
 import { httpRequest } from './http'
 import { applyProxy, proxyLogin } from './proxy'
 import {
@@ -62,7 +62,6 @@ const PARTITION = 'electron-updater'
 
 const feed = testFeed(process.argv, process.env)
 /** All an update request says about this computer. */
-const userAgent = (): string => `Atrium/${app.getVersion()}`
 
 /** A folder can be written when a file can really be made in it (Windows permissions lie). */
 function writable(folder: string): boolean {
@@ -143,60 +142,8 @@ async function downloadSession(): Promise<Session> {
   return ses
 }
 
-/** Streams a release file to disk, or returns it as text when no file is given. */
-async function download(
-  url: string,
-  options: { file?: string; limit: number; progress?: (bytes: number, total: number) => void },
-): Promise<string> {
-  const ses = await downloadSession()
-  return new Promise((resolve, reject) => {
-    const request = net.request({ url, session: ses, redirect: 'follow' })
-    request.setHeader('User-Agent', userAgent())
-    const out = options.file ? createWriteStream(options.file, { flags: 'wx' }) : null
-    const text: Buffer[] = []
-    let size = 0
-    let idle: NodeJS.Timeout | null = null
-    const fail = (error: Error): void => {
-      if (idle) clearTimeout(idle)
-      request.abort()
-      out?.destroy()
-      reject(error)
-    }
-    const alive = (): void => {
-      if (idle) clearTimeout(idle)
-      idle = setTimeout(() => fail(new Error('The download stalled.')), 60_000)
-    }
-    out?.on('error', fail)
-    request.on('login', (authInfo, callback) => {
-      const login = proxyLogin(authInfo)
-      if (login) callback(login.user, login.password)
-      else callback()
-    })
-    request.on('error', fail)
-    request.on('response', (response) => {
-      if (response.statusCode !== 200) return fail(new Error(`Status ${response.statusCode}`))
-      const total = Number([response.headers['content-length']].flat()[0]) || 0
-      response.on('data', (chunk: Buffer) => {
-        alive()
-        size += chunk.length
-        if (size > options.limit) return fail(new Error('The download is too large.'))
-        if (out) out.write(chunk)
-        else text.push(chunk)
-        options.progress?.(size, total)
-      })
-      response.on('error', (error: Error) => fail(error))
-      response.on('aborted', () => fail(new Error('The connection was cut off.')))
-      response.on('end', () => {
-        if (idle) clearTimeout(idle)
-        const done = (): void => resolve(Buffer.concat(text).toString('utf8'))
-        if (out) out.end(done)
-        else done()
-      })
-    })
-    alive()
-    request.end()
-  })
-}
+const download = async (url: string, options: DownloadOptions): Promise<string> =>
+  downloadTo(await downloadSession(), url, options)
 
 const notePath = (): string => join(app.getPath('userData'), NOTE_FILE)
 

@@ -26,7 +26,15 @@ function cspMeta(): Plugin {
 export default defineConfig({
   // No node_modules are packaged: what the main process needs at run time is bundled into it.
   main: {
-    plugins: [externalizeDepsPlugin({ exclude: ['electron-updater'] })],
+    plugins: [externalizeDepsPlugin({ exclude: ['electron-updater', 'onnxruntime-web'] })],
+    build: {
+      rollupOptions: {
+        input: {
+          index: resolve(__dirname, 'src/main/index.ts'),
+          speech: resolve(__dirname, 'src/main/speech/worker.ts'),
+        },
+      },
+    },
     resolve: { alias },
   },
   preload: { plugins: [externalizeDepsPlugin()], resolve: { alias } },

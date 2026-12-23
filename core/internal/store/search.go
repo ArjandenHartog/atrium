@@ -152,7 +152,7 @@ func (s *Store) SearchMessages(ctx context.Context, q SearchQuery) ([]*model.Mes
 	from := `FROM messages m`
 	var lead []any
 	if fq := ftsQuery(q.Text); fq != "" {
-		rows, err := s.r.QueryContext(ctx, `SELECT rowid FROM messages_fts WHERE messages_fts MATCH ? LIMIT ?`, fq, denseHits+1)
+		rows, err := s.r.QueryContext(ctx, textMatches+` LIMIT ?`, fq, fq, denseHits+1)
 		if err != nil {
 			return nil, err
 		}
@@ -182,7 +182,7 @@ func (s *Store) SearchMessages(ctx context.Context, q SearchQuery) ([]*model.Mes
 			from = `FROM json_each(?) f CROSS JOIN messages m ON m.rowid = f.value`
 			lead = append(lead, sb.String())
 		} else {
-			add("m.rowid IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?)", fq)
+			add("m.rowid IN ("+textMatches+")", fq, fq)
 			if walk {
 				from = `FROM messages m INDEXED BY messages_ts`
 			}
