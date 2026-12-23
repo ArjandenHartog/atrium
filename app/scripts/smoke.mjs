@@ -138,6 +138,21 @@ try {
     await page.key('Escape')
   })
 
+  await step('a chat opened from the command bar is ready to write in', async () => {
+    const field = `document.querySelector('textarea[aria-label="Message"]')`
+    await page.click('textarea[aria-label="Message"]')
+    await page.key('Escape')
+    await page.waitFor(`!${field}`)
+    await page.key('k', process.platform === 'darwin' ? 4 : 2)
+    await page.waitFor(`document.querySelector('input[role="combobox"]')`)
+    await page.type('Sanne')
+    await page.waitFor(
+      `document.querySelector('[role="option"][aria-selected="true"]')?.innerText.includes('Sanne')`,
+    )
+    await page.key('Enter')
+    await page.waitFor(`${field} && document.activeElement === ${field}`)
+  })
+
   await step('mail opens, shows its page in a frame and can be archived', async () => {
     await page.click('.rail button', 'Mail')
     await page.waitFor(`document.querySelector('.mail-page h1')?.innerText === 'Today'`)
