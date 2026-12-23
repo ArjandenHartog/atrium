@@ -35,6 +35,7 @@ export type SettingsSection =
   | 'privacy'
   | 'notifications'
   | 'writing'
+  | 'actions'
   | 'labels'
   | 'shortcuts'
   | 'extras'
@@ -94,6 +95,7 @@ export type DialogState =
   | { type: 'add-member'; chatId: string }
   | { type: 'bookmarks' }
   | { type: 'reminders' }
+  | { type: 'shortcuts' }
   | { type: 'spaces'; accountId: string }
   | { type: 'summary'; key: string }
   /** With `ask` it is an AI agent that wants this mailbox. */
@@ -158,6 +160,8 @@ export interface UiState {
    */
   dropped: { key: string; files: File[]; chatId?: string } | null
   panelOpen: boolean
+  /** The open chat has the room of the inbox too, until the inbox is shown again. */
+  inboxHidden: boolean
   paletteOpen: boolean
   dialog: DialogState | null
   side: SidePanel | null
@@ -220,6 +224,9 @@ export interface Actions {
   setEditing(message: Message | null): void
   showToast(text: string, options?: Partial<Pick<Toast, 'tone' | 'undo' | 'action'>>): void
   dismissToast(): void
+  /** Takes back the last thing that offered Undo, also when its message is gone. */
+  undoLast(): void
+  setInboxHidden(hidden: boolean): void
   setCursor(key: string | null): void
   moveCursor(delta: 1 | -1): void
   openCursor(): void
