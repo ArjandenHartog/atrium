@@ -176,6 +176,12 @@ func TestMicrosoftMailboxWithoutPassword(t *testing.T) {
 	if _, err := f.user.Append("INBOX", literal{strings.NewReader(raw)}, &imap.AppendOptions{}); err != nil {
 		t.Fatal(err)
 	}
+	built := MicrosoftClientID
+	t.Cleanup(func() { MicrosoftClientID = built })
+	if !clientID.MatchString(built) {
+		t.Errorf("the registration of Atrium is %q", built)
+	}
+	MicrosoftClientID = ""
 	dir := t.TempDir()
 	s := open(t, dir)
 	if _, err := s.StartSignIn(t.Context(), SignInAsk{Email: me}); err == nil {
