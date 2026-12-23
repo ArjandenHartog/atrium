@@ -521,6 +521,8 @@ export interface Health {
   version: string
   uptime_ms: number
   demo: boolean
+  /** The chats and network sign-ins are on a server of the person, not on this computer. */
+  always_on?: boolean
   accounts: { total: number; healthy: number }
 }
 
@@ -615,6 +617,8 @@ export interface SyncStatus {
   web_state?: 'connecting' | 'online' | 'unsupported'
   /** How many browsers are connected right now. */
   web_clients?: number
+  /** The always-on Atrium whose chats are shown, instead of those of this computer. */
+  follow?: SyncSource
   connect_skipped: boolean
   connect_here: SyncNetwork[]
   networks: SyncNetwork[]
@@ -638,6 +642,12 @@ export interface SyncMailSignIn {
   username?: string
   /** Another computer changed the server or the username. */
   moved?: boolean
+}
+
+/** An always-on Atrium of the account. */
+export interface SyncSource {
+  id: string
+  name: string
 }
 
 /** Something about the server the person must know about until they accept it. */

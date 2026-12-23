@@ -12,6 +12,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - More with mail: a start page for today, send later with an outbox, snooze, a reminder when nobody answers, newsletters with unsubscribe, rules with a preview and undo, all files on one page, signatures and templates, sign-in codes to copy, blocked trackers and warnings, and a panel with everything from the sender, also their chats. With your own AI service also summaries, translations and help with writing ([docs/mail.md](docs/mail.md)).
 - AI agents and the new command `atriumd mail` can manage mailboxes, and read, sort and send mail as far as you allow: nothing, read, ask me before sending, or everything. It is off until you choose.
 - Atrium in the browser: sign in on the address of your sync server and use your chats there, through your own computer and encrypted all the way. Off until you turn it on in Settings, Account and sync ([docs/web.md](docs/web.md)).
+- An always-on Atrium for a server of your own: networks are connected there once, also from the browser, and every computer and browser shows the same accounts and chats ([docs/always-on.md](docs/always-on.md)).
 - Copy image and Save image, in the menu of a photo or sticker. The full-window viewer can copy a photo too.
 - Select several chats and mark them as read, mute or archive them at once: Ctrl or Cmd click, Shift click for a range, X, or Select in the menu of a chat. Esc ends the selection.
 - Hold Ctrl or Cmd to see which number opens which of the first nine chats.
