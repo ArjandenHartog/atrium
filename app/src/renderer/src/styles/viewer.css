@@ -72,6 +72,13 @@
   user-select: none;
 }
 
+/* Profile photos are often small, so they grow to a size that is worth opening. */
+.profile-photo .lightbox-stage img {
+  width: min(560px, 100%);
+  height: min(560px, 100%);
+  object-fit: contain;
+}
+
 .lightbox-stage video {
   outline: none;
 }

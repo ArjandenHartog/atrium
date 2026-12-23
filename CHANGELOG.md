@@ -86,9 +86,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - New chat finds people by name on networks that can search, not only in your address book.
 - Optional: repeat pin, mute and mark as unread on the network itself (Settings, Accounts).
 - After your computer slept, every account reconnects at once instead of when the network notices.
+- Click the name above a message in a group for a card with the photo and number of that person, and a button to open your chat with them.
+- Click a profile photo in the details, the member list or a group chat to see it large and save it.
+- Click a member of a group to open the chat with that person, and copy a number or username from the details.
 
 ### Changed
 
+- Clicking the name above a chat again closes the details, and the profile photo there is larger.
 - A notification from a group says who wrote the message, before the text.
 - The AppImage starts on Linux without libfuse2, such as on Arch, Omarchy and Fedora. It puts itself in the menu of your desktop once, and uses your keyring under Hyprland, Sway and other window managers too.
 - Signing in to a web mailbox with 1Password asks one 1Password account at a time and stops when it has the login, tells it when an account wants a passkey, and says sooner that a password was not accepted.

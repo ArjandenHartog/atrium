@@ -260,6 +260,54 @@
   font-weight: 600;
 }
 
+button.msg-sender {
+  max-width: 100%;
+  text-align: left;
+}
+
+button.msg-sender:hover {
+  text-decoration: underline;
+}
+
+/* Who wrote it: opens from the name above a message in a group. */
+.sender-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 280px;
+  padding: 14px;
+}
+
+.sender-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.sender-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.sender-text span {
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+
+.sender-handle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  user-select: text;
+}
+
+.sender-handle .icon-btn {
+  color: var(--muted);
+}
+
 .msg-line {
   position: relative;
   display: flex;

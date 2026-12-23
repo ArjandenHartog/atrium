@@ -16,7 +16,7 @@ import { formatRelative, formatWake } from '@/lib/time'
 import { parseWhen } from '@/lib/when'
 import { wordsOf } from '@/lib/voiceText'
 import { useStore } from '@/store'
-import { useAiReady } from './chatActions'
+import { openPersonChat, useAiReady } from './chatActions'
 import {
   appCommands,
   conversationCommands,
@@ -473,18 +473,8 @@ export function CommandPalette() {
         const network = accounts[accountId]?.network ?? ''
         return {
           id: `person:${accountId}:${person.id}`,
-          run: () => {
-            getClient()
-              .startChat(accountId, person.id)
-              .then(
-                (chat) => {
-                  s.adoptChats([chat])
-                  s.openChat(chat.id)
-                  writeNext()
-                },
-                () => s.showToast('Could not start that chat', { tone: 'error' }),
-              )
-          },
+          run: () =>
+            void openPersonChat(accountId, person.id).then((opened) => opened && writeNext()),
           content: (
             <>
               <Avatar

@@ -262,6 +262,16 @@ textarea::placeholder {
   flex-shrink: 0;
 }
 
+.avatar-zoom {
+  padding: 0;
+  border-radius: 50%;
+  cursor: zoom-in;
+}
+
+.avatar-zoom:hover .avatar-face {
+  filter: brightness(0.88);
+}
+
 .avatar-face {
   display: flex;
   align-items: center;

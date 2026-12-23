@@ -14,16 +14,17 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
+  type RefObject,
   type WheelEvent as ReactWheelEvent,
 } from 'react'
 import { Avatar } from '@/components/Avatar'
 import { formatClock, formatDayLabel } from '@/lib/time'
 import { useStore } from '@/store'
+import type { MediaLightbox } from '@/store/types'
 import { clamp } from './thread-parts/format'
 import { copyPicture, isPicture, saveAttachments, srcOf } from './thread-parts/save'
 
@@ -40,17 +41,11 @@ interface View {
 }
 const FIT: View = { scale: 1, x: 0, y: 0 }
 
-export function Viewer() {
-  const lightbox = useStore((s) => s.lightbox)
-  const [index, setIndex] = useState(lightbox?.index ?? 0)
-  const [source, setSource] = useState(lightbox)
-  // A new lightbox (opened from elsewhere) starts at its own index.
-  if (lightbox !== source) {
-    setSource(lightbox)
-    setIndex(lightbox?.index ?? 0)
-  }
-  const ref = useRef<HTMLDivElement>(null)
+const close = (): void => useStore.getState().setLightbox(null)
 
+/** Takes focus while the viewer is open and gives it back afterwards. */
+function useViewerFocus(): RefObject<HTMLDivElement | null> {
+  const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null
     ref.current?.focus()
@@ -58,8 +53,84 @@ export function Viewer() {
       if (before?.isConnected) before.focus({ preventScroll: true })
     }
   }, [])
+  return ref
+}
 
-  const items = useMemo(() => lightbox?.items ?? [], [lightbox])
+/** Keeps Tab inside the viewer. */
+function trapTab(event: ReactKeyboardEvent, root: HTMLElement | null): void {
+  const nodes = [...(root?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])]
+  const first = nodes[0]
+  const last = nodes.at(-1)
+  if (event.shiftKey && (document.activeElement === first || document.activeElement === root)) {
+    event.preventDefault()
+    last?.focus()
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault()
+    first?.focus()
+  }
+}
+
+export function Viewer() {
+  const lightbox = useStore((s) => s.lightbox)
+  if (!lightbox) return null
+  if ('photo' in lightbox) return <PhotoViewer {...lightbox.photo} />
+  return <MediaViewer lightbox={lightbox} />
+}
+
+/** The profile photo of a person or group. */
+function PhotoViewer({ name, url }: { name: string; url: string }) {
+  const ref = useViewerFocus()
+  return (
+    <div
+      ref={ref}
+      className="lightbox profile-photo"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Photo of ${name}`}
+      tabIndex={-1}
+      onKeyDown={(e) => e.key === 'Tab' && trapTab(e, ref.current)}
+    >
+      <header className="lightbox-bar">
+        <div className="lightbox-who">
+          <b className="truncate">{name}</b>
+        </div>
+        <div className="lightbox-tools">
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="Save"
+            title="Save"
+            onClick={() => void saveAttachments([{ url, name }])}
+          >
+            <Download size={18} />
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="Close"
+            title="Close"
+            onClick={close}
+          >
+            <X size={18} />
+          </button>
+        </div>
+      </header>
+      <ImageStage src={srcOf({ url })} name={name} onBackdrop={close} />
+    </div>
+  )
+}
+
+function MediaViewer({ lightbox }: { lightbox: MediaLightbox }) {
+  const [index, setIndex] = useState(lightbox.index)
+  const [source, setSource] = useState(lightbox)
+  // A new lightbox (opened from elsewhere) starts at its own index.
+  if (lightbox !== source) {
+    setSource(lightbox)
+    setIndex(lightbox.index)
+  }
+  const ref = useViewerFocus()
+
+  const { items } = lightbox
   const count = items.length
   const at = clamp(index, 0, Math.max(0, count - 1))
   const item = items[at]
@@ -72,7 +143,6 @@ export function Viewer() {
     }
   }, [items, at])
 
-  const close = (): void => useStore.getState().setLightbox(null)
   const go = useCallback(
     (delta: number) => setIndex((i) => clamp(i + delta, 0, Math.max(0, count - 1))),
     [count],
@@ -86,19 +156,7 @@ export function Viewer() {
 
   const onKeyDown = (event: ReactKeyboardEvent): void => {
     if (event.key === 'Tab') {
-      const nodes = [...(ref.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])]
-      const first = nodes[0]
-      const last = nodes.at(-1)
-      if (
-        event.shiftKey &&
-        (document.activeElement === first || document.activeElement === ref.current)
-      ) {
-        event.preventDefault()
-        last?.focus()
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault()
-        first?.focus()
-      }
+      trapTab(event, ref.current)
       return
     }
     // Space and the arrows belong to the video controls while they have focus.

@@ -284,7 +284,7 @@ function Header({ conversation, lane, onLane }: HeaderProps) {
     useStore.getState()
   const title = conversation.title || 'Unnamed chat'
   const details = panelOpen && !side
-  const showDetails = (): void => setPanelOpen(true)
+  const toggleDetails = (): void => setPanelOpen(!details)
 
   return (
     <header className="chat-head">
@@ -308,7 +308,12 @@ function Header({ conversation, lane, onLane }: HeaderProps) {
           <ArrowLeft size={20} />
         </button>
       )}
-      <button className="chat-who" onClick={showDetails} aria-label={`Details of ${title}`}>
+      <button
+        className="chat-who"
+        onClick={toggleDetails}
+        aria-label={`Details of ${title}`}
+        aria-expanded={details}
+      >
         <Avatar
           name={title}
           seed={conversation.contactId ?? conversation.key}
@@ -411,7 +416,7 @@ function Header({ conversation, lane, onLane }: HeaderProps) {
               className="icon-btn"
               aria-label="Details"
               aria-pressed={details}
-              onClick={() => (details ? setPanelOpen(false) : showDetails())}
+              onClick={toggleDetails}
             >
               <PanelRight size={18} />
             </button>

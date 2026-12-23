@@ -42,6 +42,7 @@ import { CodeButton, factsOf } from './thread-parts/Facts'
 import { MessageMenu, type MenuMode, type MenuState } from './thread-parts/MessageMenu'
 import { PollView } from './thread-parts/PollView'
 import { ReactionList } from './thread-parts/ReactionList'
+import { SenderCard } from './thread-parts/SenderCard'
 import { FailedLine, MetaLine } from './thread-parts/Status'
 import { isViewOnce, ViewOnceCard } from './thread-parts/ViewOnce'
 
@@ -103,6 +104,8 @@ export const MessageRow = memo(function MessageRow(props: MessageRowProps) {
   const settled = isSettled(m)
   const row = useRef<HTMLDivElement>(null)
   const bubble = useRef<HTMLDivElement>(null)
+  const sender = useRef<HTMLButtonElement>(null)
+  const [card, setCard] = useState(false)
   const [menu, setMenu] = useState<MenuState | null>(null)
   const [translation, setTranslation] = useState<Translation | null>(null)
   const [reacted, setReacted] = useReacted(row)
@@ -329,18 +332,28 @@ export const MessageRow = memo(function MessageRow(props: MessageRowProps) {
       {reserveAvatar && !me && (
         <span className="msg-avatar">
           {lastInGroup && (
-            <Avatar name={m.sender.name} seed={m.sender.id} url={m.sender.avatar_url} size={28} />
+            <Avatar
+              name={m.sender.name}
+              seed={m.sender.id}
+              url={m.sender.avatar_url}
+              size={28}
+              zoom
+            />
           )}
         </span>
       )}
       <div className="msg-body">
         {showSender && (
-          <span
+          <button
+            ref={sender}
+            type="button"
             className="msg-sender"
             style={{ '--sender': avatarColor(m.sender.id) } as CSSProperties}
+            aria-expanded={card}
+            onClick={() => setCard(!card)}
           >
             <bdi>{displayName(m.sender.name)}</bdi>
-          </span>
+          </button>
         )}
         <div className="msg-line">
           <div className="msg-content">
@@ -433,6 +446,9 @@ export const MessageRow = memo(function MessageRow(props: MessageRowProps) {
           />
         )}
       </div>
+      {card && sender.current && (
+        <SenderCard message={m} anchor={sender.current} onClose={() => setCard(false)} />
+      )}
       {menu && (
         <MessageMenu
           message={target}
