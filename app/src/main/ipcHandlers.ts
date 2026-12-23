@@ -237,6 +237,7 @@ export function registerIpc(deps: IpcDeps): void {
   listenMain(IPC.mailWebCheck, () => mailWeb.checkNow())
   handleMain(IPC.mailWebLogins, (id: unknown, address: unknown) => mailWeb.logins(id, address))
   handleMain(IPC.mailWebSignIn, (id: unknown, ref: unknown) => mailWeb.signInWith(id, ref))
+  handleMain(IPC.mailWebFolder, (id: unknown, key: unknown) => mailWeb.openFolder(id, key))
   handleMain(IPC.mailWebSignOut, (id: unknown) => mailWeb.signOut(id))
   handleMain(IPC.mailWebRun, (job: unknown) => mailWeb.run(job))
   handleMain(IPC.mailtoDefault, (choose: unknown) => mailto.asDefault(choose === true))

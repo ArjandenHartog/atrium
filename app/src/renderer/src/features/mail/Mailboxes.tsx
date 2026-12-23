@@ -30,6 +30,7 @@ import { useMemo, useState, type DragEvent } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { getClient } from '@/api/session'
 import type { Mailbox, MailFolder, MailRole } from '@/api/mail'
+import { td } from '@/lib/i18n'
 import { ALL_INBOXES, folderName } from '@/lib/mail'
 import type { MailPageId } from '@/store/mail'
 import { showMailKey } from '@/lib/mailKeys'
@@ -147,6 +148,7 @@ export function Mailboxes() {
               {place[0] === box.id && box.kind === 'imap' && (
                 <Folders mailbox={box.id} current={place[1]} />
               )}
+              {place[0] === box.id && box.kind === 'web' && <WebFolders box={box} />}
             </div>
           ))}
         </div>
@@ -312,6 +314,54 @@ function BoxRow({
       )}
       <Count n={box.unread} />
     </button>
+  )
+}
+
+const WEB_ROLES: [RegExp, MailRole][] = [
+  [/^(inbox|postvak in|posteingang|boîte de réception|bandeja de entrada)\b/i, 'inbox'],
+  [/^(sent|verzonden|gesendet|envoy|enviad)/i, 'sent'],
+  [/^(drafts?|concepten|entw[uü]rfe|brouillons|borradores)/i, 'drafts'],
+  [/^(archive|archief|archiv|archiv[eo])/i, 'archive'],
+  [/^(junk|spam|ongewenst|unerw|indésirable|correo no deseado)/i, 'junk'],
+  [
+    /^(deleted|trash|prullenbak|verwijderd|gelöscht|papierkorb|supprimé|elementos eliminados)/i,
+    'trash',
+  ],
+]
+
+/** The folders of a web mailbox as its page shows them. Pressing one opens it in the page. */
+function WebFolders({ box }: { box: Mailbox }) {
+  const folders = useStore((s) => s.mail.web[box.id]?.folders)
+  if (!folders?.length) return null
+  const open = (key: string): void => {
+    useStore.getState().openMail({ mailbox: box.id, folder: null })
+    void window.atrium?.mailWebFolder?.(box.id, key)
+  }
+  return (
+    <ul className="box-folders">
+      {folders.map((f) => {
+        const role = WEB_ROLES.find(([pattern]) => pattern.test(f.name))?.[1]
+        const Icon = role ? ICONS[role] : Folder
+        return (
+          <li key={f.key}>
+            <button
+              className="box-row folder"
+              style={f.depth ? { paddingInlineStart: 12 + f.depth * 14 } : undefined}
+              aria-current={f.selected || undefined}
+              onClick={() => open(f.key)}
+            >
+              <Icon size={14} aria-hidden="true" />
+              <span className="truncate">
+                <bdi>{td(f.name)}</bdi>
+              </span>
+              {f.unread > 0 && role !== 'drafts' && (
+                <span className="mail-count">{countText(f.unread)}</span>
+              )}
+            </button>
+          </li>
+        )
+      })}
+    </ul>
   )
 }
 

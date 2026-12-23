@@ -181,12 +181,25 @@ export interface MailWebDoubt {
   error: string
 }
 
+/** A folder as the page of a web mailbox shows it. */
+export interface MailWebFolder {
+  /** What to give back to open it. */
+  key: string
+  name: string
+  unread: number
+  /** 0 for the folders at the top, 1 for one inside, and so on. */
+  depth: number
+  selected: boolean
+}
+
 export interface MailWebState {
   id: string
   /** asleep: no page in memory. signed_out: the sign-in page shows. */
   status: 'asleep' | 'loading' | 'ready' | 'signed_out' | 'failed'
   /** null when the page does not show it (yet). */
   unread: number | null
+  /** The folders at the last look. They stay while the page sleeps. */
+  folders?: MailWebFolder[]
 }
 
 /** The start of the inbox as the page of a web mailbox shows it, newest first. */
@@ -281,6 +294,8 @@ export interface AtriumBridge {
   /** Takes the page out of the window; it stays in memory. */
   mailWebHide(): void
   mailWebAction(id: string, action: 'reload' | 'home' | 'back'): void
+  /** Opens a folder in the page of a mailbox, as soon as that is ready. False when it cannot. */
+  mailWebFolder(id: string, key: string): Promise<boolean>
   /** The logins in 1Password that fit the page of a mailbox. Rejects with a readable reason. */
   mailWebLogins(id: string, address: string): Promise<SignInChoices>
   /** Signs in on the page with one of them, through the 1Password app. */
@@ -342,6 +357,7 @@ export const IPC = {
   mailWebShow: 'atrium:mail-web-show',
   mailWebHide: 'atrium:mail-web-hide',
   mailWebAction: 'atrium:mail-web-action',
+  mailWebFolder: 'atrium:mail-web-folder',
   mailWebLogins: 'atrium:mail-web-logins',
   mailWebSignIn: 'atrium:mail-web-sign-in',
   mailWebSignOut: 'atrium:mail-web-sign-out',

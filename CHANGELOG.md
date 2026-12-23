@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- The folders of a web mailbox next to it in Mail, with how many are unread and the folders inside folders. Pressing one opens it in the page of the mailbox. Atrium reads them from the page and shows them again while the page sleeps.
 - Sign in to a web mailbox with 1Password: a key button in the bar of the mailbox types the right login on the Microsoft or Google page, step by step (address, password, code). It asks the 1Password app for permission each time, checks that the login belongs to the page, and keeps no password. Needs the command line tool of 1Password with “Integrate with the 1Password CLI” turned on.
 - Quick actions on a message: point at it for your own reactions and buttons, double click beside it to reply, or swipe it sideways with two fingers on a trackpad. One key does it too: R replies, 1 to 8 react, C copies, F forwards, B bookmarks, and more.
 - Quick actions on a chat in the inbox: buttons when you point at it, and swipe it to archive it or mark it as read.
