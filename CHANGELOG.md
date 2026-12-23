@@ -84,6 +84,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- Mail is clearer about what it needs: an empty list says which mailbox waits for a sign-in and takes you there, a web mailbox has a "Sign in with 1Password" button only while you are signed out, says that it is opening instead of showing an empty page, and long lists of folders start with the first ten.
 - In Settings, About the update buttons are next to the text instead of under it, and the download progress is a thin line at the bottom of the row.
 - The details of a chat are calmer and shorter: change the photo with a button on it, four buttons with their name, and labels, sound and disappearing messages together in one list.
 - Photos in a chat are sharper and a little larger. Atrium keeps larger, better thumbnails and asks for one with room to spare, so text and faces in a photo stay clear. The full size in the viewer is unchanged.

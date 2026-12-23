@@ -15,7 +15,7 @@ type View = { type: 'busy'; text: string } | { type: 'pick'; options: SignInOpti
  * the button, not in a menu: the 1Password app asks for permission in a window of its own, and a
  * menu would close when this one loses the focus. Only a choice between logins is a menu.
  */
-export function SignInMenu({ box }: { box: Mailbox }) {
+export function SignInMenu({ box, needed }: { box: Mailbox; needed: boolean }) {
   const [view, setView] = useState<View>(null)
   const root = useRef<HTMLSpanElement>(null)
   const running = useRef(false)
@@ -65,23 +65,24 @@ export function SignInMenu({ box }: { box: Mailbox }) {
   }
 
   const busy = view?.type === 'busy'
+  // It stays while it works, also when the page is already past the sign-in.
+  if (!needed && !view) return null
   return (
     <span className="signin" ref={root}>
-      {view?.type === 'busy' && (
-        <span className="signin-state" role="status">
-          {td(view.text)}
-        </span>
-      )}
       <button
-        className="icon-btn"
-        aria-label="Sign in with 1Password"
-        title="Sign in with 1Password"
+        className="btn primary"
         aria-haspopup="menu"
         aria-expanded={view?.type === 'pick'}
+        aria-busy={busy}
         disabled={busy}
         onClick={() => void start()}
       >
-        {busy ? <span className="spinner" aria-hidden="true" /> : <KeyRound size={16} />}
+        {busy ? (
+          <span className="spinner" aria-hidden="true" />
+        ) : (
+          <KeyRound size={15} aria-hidden="true" />
+        )}
+        <span role="status">{busy ? td(view.text) : 'Sign in with 1Password'}</span>
       </button>
       {view?.type === 'pick' && (
         <div className="menu bottom end signin-menu" role="menu" aria-label="Logins in 1Password">

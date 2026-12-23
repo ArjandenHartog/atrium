@@ -2313,14 +2313,8 @@ button.mail-file:hover:not(:disabled) {
 .signin {
   position: relative;
   display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.signin-state {
-  color: var(--soft);
-  font-size: var(--fs-sm);
-  white-space: nowrap;
+  flex-shrink: 0;
+  margin-left: 12px;
 }
 
 .signin .signin-menu {
@@ -2336,4 +2330,37 @@ button.mail-file:hover:not(:disabled) {
 
 .signin-menu small {
   color: var(--muted);
+}
+
+/* Mailboxes that wait for a sign-in, in an empty list */
+.mail-waiting {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  max-width: 300px;
+  margin-top: var(--space-3);
+}
+
+.mail-waiting .box-row {
+  border: 1px solid var(--border);
+}
+
+.mail-waiting-go {
+  flex-shrink: 0;
+  color: var(--link);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+}
+
+.box-row.folder.more {
+  color: var(--muted);
+}
+
+.box-row.folder.more .down {
+  rotate: 90deg;
+}
+
+.box-row.folder.more .up {
+  rotate: -90deg;
 }
