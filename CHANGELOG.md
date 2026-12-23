@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - The folders of a web mailbox next to it in Mail, with how many are unread and the folders inside folders. Pressing one opens it in the page of the mailbox. Atrium reads them from the page and shows them again while the page sleeps.
 - Hands-free: hear new messages and read, answer, send, edit, delete, forward and react by voice, in Dutch and English. At your computer with Ctrl or Cmd+Shift+Space, and on the way through Siri on AirPods, Apple Watch and iPhone or a page for Android. Say "send this to T3 Code" to give a message to a coding agent, answer its questions, hear when it is done and send its answer back. Off by default ([docs/hands-free.md](docs/hands-free.md)). Not yet tested on real phones and watches.
+- Keep an inbox out of All chats: right-click its logo, or untick it in the filter menu. A click on the logo still shows its chats.
 - Sign in to a web mailbox with 1Password: a key button in the bar of the mailbox types the right login on the Microsoft or Google page, step by step (address, password, code). It asks the 1Password app for permission each time, checks that the login belongs to the page, and keeps no password. Needs the command line tool of 1Password with “Integrate with the 1Password CLI” turned on.
 - Quick actions on a message: point at it for your own reactions and buttons, double click beside it to reply, or swipe it sideways with two fingers on a trackpad. One key does it too: R replies, 1 to 8 react, C copies, F forwards, B bookmarks, and more.
 - Quick actions on a chat in the inbox: buttons when you point at it, and swipe it to archive it or mark it as read.
@@ -84,6 +85,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 
 - In Settings, About the update buttons are next to the text instead of under it, and the download progress is a thin line at the bottom of the row.
+- The details of a chat are calmer and shorter: change the photo with a button on it, four buttons with their name, and labels, sound and disappearing messages together in one list.
 - Photos in a chat are sharper and a little larger. Atrium keeps larger, better thumbnails and asks for one with room to spare, so text and faces in a photo stay clear. The full size in the viewer is unchanged.
 - On Windows, closing the window now keeps Atrium running in the tray, so messages keep arriving. Quit from the icon in the tray, or switch it off in Settings, This computer. A choice you saved earlier stays as it is.
 - Connecting a network has a calmer page: everything on one card, with a large sign-in button and in three short lines what happens to your password.
