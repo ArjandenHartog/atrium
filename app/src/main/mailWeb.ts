@@ -3,6 +3,7 @@ import type {
   MailWebBounds,
   MailWebBox,
   MailWebDoubt,
+  MailWebJob,
   MailWebRecent,
   MailWebSettings,
   MailWebState,
@@ -54,7 +55,8 @@ const LOOK_MS = { loading: 600, visible: 4000, hidden: 20_000 }
 const AWAY_MS = 4000
 /** A page that shows no mail after this long is shown as it is. */
 const OPEN_MS = 45_000
-const FIRST_CHECK_MS = 10_000
+/** After the chats are on the screen, and before most people have gone to their mail. */
+const FIRST_CHECK_MS = 5000
 const CHECK_PAGE_MS = 40_000
 /** How much of the inbox is read, and how long that may take on top of the check. */
 const RECENT = 30
@@ -65,7 +67,10 @@ const JOB_MS = 55_000
 const LINGER_MS = 45_000
 /** Outlook can hold a mail back for 10 s after Send, and needs its page for that. */
 const AFTER_SEND_MS = 12_000
-const HELPER_SIZE = { width: 1280, height: 900 }
+/** A change in a page that is awake: longer than this and the hidden page would have been as fast. */
+const QUICK_MS = 15_000
+const QUICK = ['archive', 'trash', 'seen', 'unread'] as const
+const PAGE_SIZE = { width: 1280, height: 900 }
 const HELPER_FPS = 8
 
 interface Awake {
@@ -84,6 +89,12 @@ interface Awake {
   told: string
   /** Which tabs were selected when the page first had these. */
   tabs: Map<string, string>
+  /** A person has seen it. Until then Atrium may switch its tabs to read them. */
+  used: boolean
+  /** Atrium is reading its inbox. */
+  reading: boolean
+  /** How much work needs it to draw while it is out of sight. */
+  drawing: number
 }
 
 interface Helper extends JobPage {
@@ -108,6 +119,10 @@ export interface MailWebOptions {
  * The mailboxes that run in the web page of their provider. At most `awake` of them have a page,
  * and next to those there is at most one hidden page, for a job or to look for new mail. That one
  * is separate so that it never touches what a person is looking at or writing.
+ *
+ * As long as there is room, looking for new mail opens the page that a person would get, and leaves
+ * it awake. So a mailbox is there at once, tells new mail by itself, and small changes need no page
+ * that has to load first.
  */
 export class MailWeb {
   private boxes = new Map<string, MailWebBox>()
@@ -187,7 +202,7 @@ export class MailWeb {
     this.visible = null
     if (page) {
       page.lastUsed = Date.now()
-      this.takeOut(page)
+      this.putAway(page)
     }
     this.makeRoom()
   }
@@ -208,6 +223,7 @@ export class MailWeb {
     }
     // Never away from a mail that somebody is writing.
     if (!page?.page.alive || page.composing) return false
+    page.used = true
     if (box.provider === 'gmail-web') {
       if (!/^#[\w/%+.-]{1,200}$/.test(key)) return false
       const here = new URL(page.page.url)
@@ -281,6 +297,7 @@ export class MailWeb {
     }
     // Never away from a mail that somebody is writing.
     if (page.composing) return
+    page.used = true
     void (async () => {
       const pressed =
         page.page.kind !== 'gmail' && (await page.page.call<boolean>('open', page.page.kind, key))
@@ -322,8 +339,36 @@ export class MailWeb {
     if (known) return known
 
     const until = Date.now() + JOB_MS
+    const answer = this.quick(box, job).then((done) => done ?? this.runHidden(box, job, until))
+    this.jobs.set(job.id, answer)
+    if (this.jobs.size > 200) this.jobs.delete(this.jobs.keys().next().value ?? '')
+    return answer
+  }
+
+  /**
+   * A small change in the page that is awake, when nobody looks at it. null when that cannot be done
+   * there without opening the mail, which could tell its sender that it was read.
+   */
+  private async quick(box: MailWebBox, job: MailWebJob): Promise<{ done: true } | null> {
+    const change = QUICK.find((action) => action === job.action)
+    const page = this.awake.get(box.id)
+    if (!change || !job.key || !page || page.page.kind === 'gmail') return null
+    if (this.visible?.id === box.id || page.reading || page.composing) return null
+    if (page.windows.size > 0 || this.state(box.id).status !== 'ready') return null
+    if (!this.draw(page)) return null
+    try {
+      const facts = await page.page.facts()
+      if (!facts || facts.composing || !showsInbox(box, facts)) return null
+      const state: JobPage = { page: page.page, at: 'inbox', pressedSend: false }
+      return await new MailJob(box, state, Date.now() + QUICK_MS).quick(job.key, change)
+    } finally {
+      this.drawn(page)
+    }
+  }
+
+  private runHidden(box: MailWebBox, job: MailWebJob, until: number): Promise<unknown> {
     this.jobsWaiting += 1
-    const answer = this.inTurn(async () => {
+    return this.inTurn(async () => {
       this.jobsWaiting -= 1
       if (!this.boxes.has(box.id)) throw new Error('That mailbox is not in Atrium any more.')
       const rest = (this.helper?.restUntil ?? 0) - Date.now()
@@ -347,9 +392,6 @@ export class MailWeb {
         this.restHelper(helper, ok)
       }
     })
-    this.jobs.set(job.id, answer)
-    if (this.jobs.size > 200) this.jobs.delete(this.jobs.keys().next().value ?? '')
-    return answer
   }
 
   /** The proxy changed: pages that are open would keep using the old one. */
@@ -387,10 +429,18 @@ export class MailWeb {
 
   // The pages a person uses.
 
-  private async wake(box: MailWebBox): Promise<void> {
+  /** Whether one more page can be awake without ending another. */
+  private hasRoom(id: string): boolean {
+    const opening = [...this.opening].filter((other) => other !== id).length
+    return this.awake.size + opening < this.settings.awake
+  }
+
+  /** Opens the page of a mailbox that a person looks at, or `ahead` of that while there is room. */
+  private async wake(box: MailWebBox, ahead = false): Promise<void> {
     if (this.awake.has(box.id) || this.opening.has(box.id)) return
     const wanted = (): boolean =>
-      samePage(this.boxes.get(box.id), box) && this.visible?.id === box.id
+      samePage(this.boxes.get(box.id), box) &&
+      (this.visible?.id === box.id || (ahead && this.hasRoom(box.id)))
     this.opening.add(box.id)
     let ses
     try {
@@ -405,7 +455,13 @@ export class MailWeb {
     }
     if (!wanted()) return
 
-    const view = new WebContentsView({ webPreferences: pagePreferences(ses) })
+    const view = new WebContentsView({
+      webPreferences: {
+        ...pagePreferences(ses),
+        // A page that opens by itself must not take the keyboard from someone who is typing.
+        focusOnNavigation: this.visible?.id === box.id,
+      },
+    })
     view.setBackgroundColor('#ffffff')
     const contents = view.webContents
     const page: Awake = {
@@ -422,6 +478,9 @@ export class MailWeb {
       list: '',
       told: '',
       tabs: new Map(),
+      used: false,
+      reading: false,
+      drawing: 0,
     }
     this.awake.set(box.id, page)
     guardUserPage(contents, box, page.windows, () => this.visible?.id === box.id)
@@ -444,7 +503,7 @@ export class MailWeb {
     this.set(box.id, { status: 'loading' })
     page.page.go(this.startAt.get(box.id) ?? box.url)
     this.startAt.delete(box.id)
-    this.place(page)
+    if (this.visible?.id === box.id) this.place(page)
     this.look(page, LOOK_MS.loading)
   }
 
@@ -453,13 +512,42 @@ export class MailWeb {
     if (!win || !this.visible) return
     this.watch(win)
     page.lastUsed = Date.now()
+    page.used = true
     const [width = 0, height = 0] = win.getContentSize()
     const zoom = win.webContents.getZoomFactor()
     page.view.setBounds(viewBounds(this.visible.bounds, zoom, { width, height }))
-    if (!win.contentView.children.includes(page.view)) {
-      win.contentView.addChildView(page.view)
-      this.look(page, LOOK_MS.loading)
-    }
+    if (!win.contentView.children.includes(page.view)) win.contentView.addChildView(page.view)
+    else if (page.drawing === 0) return
+    this.look(page, LOOK_MS.loading)
+  }
+
+  /**
+   * Lets a page out of sight draw, because web mail fills its list only then: with one pixel in the
+   * corner of the window. False when the window itself is not on the screen. Ends with `drawn`.
+   */
+  private draw(page: Awake): boolean {
+    const win = this.options.mainWindow()
+    if (!win?.isVisible() || win.isMinimized()) return false
+    this.watch(win)
+    page.drawing += 1
+    this.putAway(page)
+    return true
+  }
+
+  private drawn(page: Awake): void {
+    page.drawing -= 1
+    this.putAway(page)
+  }
+
+  /** Where a page belongs that nobody looks at: out of the window, or in its corner to draw. */
+  private putAway(page: Awake): void {
+    const { box, view } = page
+    if (this.visible?.id === box.id || this.awake.get(box.id) !== page) return
+    const win = this.options.mainWindow()
+    if (page.drawing === 0 || !win) return this.takeOut(page)
+    const [width = 0, height = 0] = win.getContentSize()
+    view.setBounds({ x: width - 1, y: height - 1, ...PAGE_SIZE })
+    if (!win.contentView.children.includes(view)) win.contentView.addChildView(view)
   }
 
   /** Out of the window Chromium treats the page as hidden, and slows it down. */
@@ -472,6 +560,9 @@ export class MailWeb {
     if (this.watched.has(win)) return
     this.watched.add(win)
     win.on('closed', () => this.stop())
+    win.on('resize', () => {
+      for (const page of this.awake.values()) if (page.drawing > 0) this.putAway(page)
+    })
     // The window loads again: it asks for the page when it has drawn its place.
     win.webContents.on('did-start-navigation', (details) => {
       if (details.isMainFrame && !details.isSameDocument) this.hide()
@@ -610,7 +701,7 @@ export class MailWeb {
     // which is lighter and tells no sender that a mail was read.
     const win = new BrowserWindow({
       show: false,
-      ...HELPER_SIZE,
+      ...PAGE_SIZE,
       webPreferences: {
         ...pagePreferences(ses),
         offscreen: true,
@@ -674,11 +765,54 @@ export class MailWeb {
     }
   }
 
+  private async wakeAhead(box: MailWebBox): Promise<void> {
+    const win = this.options.mainWindow()
+    if (win?.isVisible() && !win.isMinimized()) await this.wake(box, true)
+  }
+
+  /** Reads the inbox in a page that nobody has used yet. False when a job came in between. */
+  private async readAhead(page: Awake): Promise<boolean> {
+    const { id } = page.box
+    const left = (): boolean => page.used || this.awake.get(id) !== page
+    page.reading = true
+    try {
+      const status = await page.page.poll(async () => {
+        if (left() || this.jobsWaiting > 0) return 'interrupted'
+        const { status } = this.state(id)
+        return status === 'ready' || status === 'signed_out' ? status : null
+      }, Date.now() + CHECK_PAGE_MS)
+      if (status === 'interrupted') return left()
+      // It would only grow old there: signing in starts with a new page.
+      if (status === 'signed_out') this.sleep(id)
+      if (status !== 'ready') return true
+      const state: JobPage = {
+        ...{ page: page.page, at: 'inbox', pressedSend: false },
+        stopped: () => left() || this.jobsWaiting > 0,
+      }
+      const parts = await new MailJob(page.box, state, Date.now() + RECENT_MS)
+        .recent(RECENT)
+        .catch(() => [])
+      if (this.boxes.has(id)) for (const part of parts) this.options.recent({ id, ...part })
+      return true
+    } finally {
+      page.reading = false
+      this.drawn(page)
+    }
+  }
+
   /** False when a job came in between. */
   private async check(id: string): Promise<boolean> {
     const box = this.boxes.get(id)
     // Nobody can sign in here, so a mailbox that is signed out waits for a person.
-    if (!box || this.awake.has(id) || this.state(id).status === 'signed_out') return true
+    if (!box || this.state(id).status === 'signed_out') return true
+    if (this.awake.get(id)?.used) return true
+    if (this.awake.has(id) || this.hasRoom(id)) {
+      await this.wakeAhead(box)
+      const page = this.awake.get(id)
+      if (!page || page.used) return true
+      // Without a window on the screen it draws nothing, and the hidden page has to look.
+      if (this.draw(page)) return this.readAhead(page)
+    }
     if (this.helper && this.helper.restUntil > Date.now()) await wait(AFTER_SEND_MS)
     this.endHelper()
     const helper = await this.openHelper(box)

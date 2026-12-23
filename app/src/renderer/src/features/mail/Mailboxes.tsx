@@ -24,6 +24,7 @@ import {
   Signature,
   Trash2,
   Undo2,
+  Zap,
   type LucideIcon,
 } from 'lucide-react'
 import { useMemo, useState, type DragEvent } from 'react'
@@ -39,6 +40,7 @@ import { ContextMenu } from '../RowMenu'
 import { errorMessage } from '../dialogs/kit'
 import { BoxMark, boxProblem, boxStatus } from './BoxMark'
 import { takeBack } from './compose'
+import { fasterWay } from './faster'
 
 const ICONS: Record<MailRole, LucideIcon> = {
   inbox: Inbox,
@@ -475,7 +477,7 @@ function BoxMenu({
   onMove: (id: string, at: number) => void
   close: () => void
 }) {
-  const { openDialog, showToast } = useStore.getState()
+  const { openDialog, showToast, mail } = useStore.getState()
   const item = (Icon: LucideIcon, label: string, run: () => void, disabled = false) => (
     <button
       type="button"
@@ -499,6 +501,10 @@ function BoxMenu({
               .catch((e: unknown) => showToast(errorMessage(e), { tone: 'error' }))
           })
         : window.atrium?.mailWebSignOut && item(LogOut, 'Sign out…', () => confirmWebSignOut(box))}
+      {fasterWay(box, mail.boxes) &&
+        item(Zap, 'Faster, in Atrium itself…', () =>
+          openDialog({ type: 'mail-add', instead: box.id }),
+        )}
       {box.kind === 'imap' &&
         item(Signature, 'Signature…', () => useStore.getState().openMailPage('texts'))}
       <div className="menu-sep" role="separator" />

@@ -1,8 +1,9 @@
-import { ArrowLeft, ExternalLink, Home, RefreshCw } from 'lucide-react'
+import { ArrowLeft, ExternalLink, Home, RefreshCw, Zap } from 'lucide-react'
 import { useEffect, useRef, type RefObject } from 'react'
 import type { Mailbox } from '@/api/mail'
 import { useStore } from '@/store'
 import { BoxMark, boxStatus } from './BoxMark'
+import { fasterWay } from './faster'
 import { SignInMenu } from './SignInMenu'
 
 /** The page lies above everything in the window, so it has to go while one of these is over it. */
@@ -66,6 +67,7 @@ export function WebMail({ box }: { box: Mailbox }) {
   const bridge = window.atrium
   const possible = !!bridge?.mailWebShow
   useWebPage(page, box.id, state?.status !== 'failed')
+  const faster = useStore((s) => fasterWay(box, s.mail.boxes) !== null)
   const signedOut = state?.status === 'signed_out'
   const opening = possible && (!state || state.status === 'asleep' || state.status === 'loading')
   // Nothing to say when all is well: the mail itself shows that.
@@ -119,6 +121,16 @@ export function WebMail({ box }: { box: Mailbox }) {
             <span className={`status-dot${opening ? ' syncing' : ' warn'}`} aria-hidden="true" />
             {status}
           </span>
+        )}
+        {faster && (
+          <button
+            className="icon-btn"
+            aria-label="Faster, in Atrium itself…"
+            title="Faster, in Atrium itself…"
+            onClick={() => useStore.getState().openDialog({ type: 'mail-add', instead: box.id })}
+          >
+            <Zap size={16} />
+          </button>
         )}
         {possible && <SignInMenu box={box} needed={signedOut} />}
       </header>

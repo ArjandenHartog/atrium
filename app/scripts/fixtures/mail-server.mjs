@@ -5,6 +5,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createServer } from 'node:https'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { URL, URLSearchParams, fileURLToPath } from 'node:url'
 
 const page = (name) => readFileSync(fileURLToPath(new URL(name, import.meta.url)), 'utf8')
@@ -132,6 +133,8 @@ export async function startMailServer(options = {}) {
         act(user(name), JSON.parse(text))
         return reply(200, 'application/json', '{}')
       }
+      // A real web mail takes seconds to start.
+      await sleep(options[name]?.wait ?? 0)
       const settings = JSON.stringify({ name, lang: 'en', ...options[name] })
       const html = page(host === 'mail.google.com' ? 'gmail.html' : 'outlook.html')
       return reply(200, 'text/html', html.replace('/*SETTINGS*/', `const settings = ${settings}`))

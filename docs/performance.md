@@ -167,6 +167,22 @@ compare the columns with each other and not with the tables above.
 - Tried and dropped, because nothing measurable came of it: lighter inbox rows and CSS `contain`
   (scrolling already follows the screen), and a profile-guided build of the core.
 
+## Web mailboxes
+
+Measured with `ATRIUM_ONLY=ahead node scripts/mail-web.mjs`, in which a page that imitates Outlook
+takes 2 s to answer. The real one differs with the connection and the mailbox.
+
+| What | Asleep | Awake |
+| --- | --- | --- |
+| Open a mailbox | 2 s and more | 36 ms |
+| Trash one mail from the list | 3.0 s | 0.3 s |
+
+- The check for new mail opens the page a person would get and keeps it, while there is room.
+- A page outside the window draws nothing, also with throttling off, and web mail fills its list only
+  when it draws. While Atrium works in such a page it has one pixel in the corner of the window.
+- Small changes happen in that page only with the buttons of the row. Opening the mail could tell its
+  sender that it was read, so everything else still goes to the hidden page without pictures.
+
 ## Known gaps
 
 - Searching one letter costs about 90 to 120 ms, because most messages match; `perf.mjs` saw
