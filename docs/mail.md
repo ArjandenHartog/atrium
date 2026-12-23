@@ -21,7 +21,7 @@ Choose **Microsoft 365 or Outlook.com** when you add the mailbox. Your own brows
 - **Large files.** A mail of more than about 2 MB goes over SMTP, which many organisations have switched off. Atrium says so when that happens.
 - **Every computer signs in by itself.** With sync your mailboxes come along, not their sign-in.
 
-Atrium needs a registration at Microsoft for this. A version without one asks for a client ID: an administrator makes it in Microsoft Entra, App registrations, with any organisation and personal accounts, the platform "Mobile and desktop applications" and `http://localhost` as redirect address. There is no secret. The permissions are the delegated `IMAP.AccessAsUser.All` and `SMTP.Send` of Office 365 Exchange Online, and `Mail.Send`, `offline_access`, `openid`, `profile` and `email` of Microsoft Graph.
+Atrium has a registration at Microsoft for this, made by Infaris, with client ID `7a473160-1f4b-44a6-b0ad-3fb33ea4f6db`. An administrator can approve it for a whole organisation. To use your own instead, set it with `PUT /v1/mail/microsoft` ([api-mail.md](api-mail.md)): an administrator makes it in Microsoft Entra, App registrations, with any organisation and personal accounts, the platform "Mobile and desktop applications" and `http://localhost` as redirect address. There is no secret. The permissions are the delegated `IMAP.AccessAsUser.All` and `SMTP.Send` of Office 365 Exchange Online, and `Mail.Send`, `offline_access`, `openid`, `profile` and `email` of Microsoft Graph.
 
 ## Outlook without an app registration
 

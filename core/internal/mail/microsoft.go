@@ -36,9 +36,10 @@ import (
 // Atrium has no secret of its own here, only a public client id. What is stored, in the keychain, is
 // the refresh token of each mailbox.
 
-// MicrosoftClientID is the registration of Atrium at Microsoft, filled in by the build with
-// -ldflags "-X .../mail.MicrosoftClientID=...". Somebody can use a registration of their own instead.
-var MicrosoftClientID string
+// MicrosoftClientID is the registration of Atrium at Microsoft, in the tenant of Infaris. It is public
+// and there is no secret with it. A build can bring its own with
+// -ldflags "-X .../mail.MicrosoftClientID=...", and somebody can use a registration of their own.
+var MicrosoftClientID = "7a473160-1f4b-44a6-b0ad-3fb33ea4f6db"
 
 const (
 	microsoftLogin = "https://login.microsoftonline.com/common/oauth2/v2.0"
