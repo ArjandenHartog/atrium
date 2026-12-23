@@ -1,4 +1,5 @@
 import {
+  AudioLines,
   ChartNoAxesColumn,
   CircleDashed,
   Inbox,
@@ -20,6 +21,7 @@ import { useStatusGroups } from '@/hooks/useStatusGroups'
 import { accountLabel, accountMark } from '@/lib/accounts'
 import { isMuted, isSnoozed } from '@/lib/chats'
 import { accountLevel, accountStatusText } from '@/lib/health'
+import { useHands } from '@/lib/handsfree'
 import { keysOf, showCombo } from '@/lib/hotkeys'
 import { networkInfo } from '@/lib/networks'
 import { isStatusChat } from '@/lib/status'
@@ -167,6 +169,7 @@ export function Rail() {
   const dark = useStore((s) => resolveTheme(s.prefs.theme) === 'dark')
   const { setNetworkFilter, setLabelFilter, toggleTheme, openSettings, setView, openDialog } =
     useStore.getState()
+  const talking = useHands((h) => h.on)
   const now = useNow()
   const phone = usePhone()
   const [tip, setTip] = useState<Tip | null>(null)
@@ -331,6 +334,17 @@ export function Rail() {
         ))}
       </div>
       <div className="rail-foot">
+        {!isWebVersion && (
+          <RailButton
+            label="Hands-free"
+            tip={`Hands-free  ${showCombo(keysOf('handsfree', hotkeys))}`}
+            pressed={talking}
+            onClick={() => useHands.getState().toggle()}
+            onTip={setTip}
+          >
+            <AudioLines size={18} />
+          </RailButton>
+        )}
         <RailButton
           label="Numbers"
           pressed={view === 'stats'}
